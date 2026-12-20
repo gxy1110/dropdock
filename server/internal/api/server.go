@@ -233,6 +233,11 @@ func (s *Server) requireLink(expectedType string, next http.HandlerFunc) http.Ha
 			writeError(w, http.StatusGone, "LINK_EXPIRED", "link has expired")
 			return
 		}
+		if !lnk.TargetExists {
+			_ = s.links.Delete(lnk.ID)
+			writeError(w, http.StatusNotFound, "LINK_TARGET_MISSING", "target no longer exists")
+			return
+		}
 		ctx := context.WithValue(r.Context(), ctxKeyLink, lnk)
 		next(w, r.WithContext(ctx))
 	}

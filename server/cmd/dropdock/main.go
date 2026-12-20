@@ -99,6 +99,9 @@ func main() {
 			if n, err := trashSvc.CleanExpired(); err == nil && n > 0 {
 				log.Printf("cleanup: purged %d expired trash items", n)
 			}
+			if n, err := linkSvc.PruneMissingTargets(); err == nil && n > 0 {
+				log.Printf("cleanup: pruned %d orphaned links", n)
+			}
 		}
 		runCleanup()
 		ticker := time.NewTicker(15 * time.Minute)

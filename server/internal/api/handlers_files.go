@@ -136,6 +136,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "RENAME_FAILED", err.Error())
 		return
 	}
+	_, _ = s.links.SyncMovedPath(root.ID, srcRel, dstClean)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"root_id": root.ID,
 		"path":    dstClean,
@@ -191,6 +192,7 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		if dstDirRel != "" {
 			newRel = path.Join(dstDirRel, finalName)
 		}
+		_, _ = s.links.SyncMovedPath(root.ID, srcRel, newRel)
 		moved = append(moved, newRel)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -215,12 +217,19 @@ func (s *Server) handleDeleteFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	deleted := 0
 	for _, p := range req.Paths {
+		_, cleanRel, _ := fsops.ResolveInRoot(root.Path, p)
 		if err := s.trash.DeletePath(root, p, req.Permanent); err != nil {
 			if os.IsNotExist(err) {
+				if cleanRel != "" {
+					_, _ = s.links.DeleteByPathPrefix(root.ID, cleanRel)
+				}
 				continue
 			}
 			writeError(w, http.StatusInternalServerError, "DELETE_FAILED", err.Error())
 			return
+		}
+		if cleanRel != "" {
+			_, _ = s.links.DeleteByPathPrefix(root.ID, cleanRel)
 		}
 		deleted++
 	}

@@ -60,6 +60,11 @@ func (s *Server) handlePublicLinkInfo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "LINK_EXPIRED", "link has expired")
 		return
 	}
+	if !lnk.TargetExists {
+		_ = s.links.Delete(lnk.ID)
+		writeError(w, http.StatusNotFound, "LINK_TARGET_MISSING", "shared file or directory no longer exists")
+		return
+	}
 	name := path.Base(lnk.RelPath)
 	if lnk.RelPath == "" {
 		if root, ok := s.cfg.RootByID(lnk.RootID); ok {
@@ -99,6 +104,11 @@ func (s *Server) handlePublicLinkVerify(w http.ResponseWriter, r *http.Request) 
 	}
 	if s.links.IsExpired(lnk) {
 		writeError(w, http.StatusGone, "LINK_EXPIRED", "link has expired")
+		return
+	}
+	if !lnk.TargetExists {
+		_ = s.links.Delete(lnk.ID)
+		writeError(w, http.StatusNotFound, "LINK_TARGET_MISSING", "shared file or directory no longer exists")
 		return
 	}
 	var req struct {
