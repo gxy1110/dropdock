@@ -1,0 +1,436 @@
+package dev.dropdock.app.net
+
+import dev.dropdock.app.data.AppPreferences
+import dev.dropdock.app.model.ConflictPolicy
+import dev.dropdock.app.model.FileEntry
+import dev.dropdock.app.model.PingInfo
+import dev.dropdock.app.model.ProbeResult
+import dev.dropdock.app.model.ServerNode
+import dev.dropdock.app.model.ShareLinkItem
+import dev.dropdock.app.model.StorageRoot
+import dev.dropdock.app.model.TrashItem
+import java.io.IOException
+import java.io.OutputStream
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+class ApiHttpException(val statusCode: Int, val errorCode: String, message: String) : IOException(message)
+
+data class LoginResponse(
+    val token: String,
+    val expiresAt: Long,
+    val ttlHours: Int,
+    val serverId: String,
+    val serverName: String,
+)
+
+data class AuthMeInfo(
+    val expiresAt: Long,
+    val serverId: String,
+    val serverName: String,
+    val sessionTtlHours: Int,
+    val invalidateOnRestart: Boolean,
+)
+
+data class InitUploadResponse(
+    val uploadId: String,
+    val chunkSize: Long,
+    val totalChunks: Int,
+    val uploadedChunks: List<Int>,
+    val uploadedBytes: Long,
+    val resumed: Boolean,
+)
+
+data class CompleteUploadResponse(
+    val finalPath: String,
+    val filename: String,
+    val size: Long,
+    val skipped: Boolean,
+)
+
+class DropDockApi {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val binMediaType = "application/octet-stream".toMediaType()
+
+    private val probeClient = OkHttpClient.Builder()
+        .connectTimeout(1500, TimeUnit.MILLISECONDS)
+        .readTimeout(2000, TimeUnit.MILLISECONDS)
+        .writeTimeout(2000, TimeUnit.MILLISECONDS)
+        .build()
+
+    val transferClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(180, TimeUnit.SECONDS)
+        .build()
+
+    private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
+
+    private fun executeJson(req: Request, client: OkHttpClient = transferClient): JSONObject {
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                var code = "HTTP_${resp.code}"
+                var msg = "请求失败 (${resp.code})"
+                runCatching {
+                    val err = JSONObject(raw).optJSONObject("error")
+                    if (err != null) {
+                        code = err.optString("code", code)
+                        msg = err.optString("message", msg)
+                    }
+                }
+                throw ApiHttpException(resp.code, code, msg)
+            }
+            return if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }
+    }
+
+    private fun authBuilder(baseUrl: String, path: String, token: String): Request.Builder {
+        val cleanBase = AppPreferences.normalizeUrl(baseUrl)
+        return Request.Builder()
+            .url("$cleanBase$path")
+            .apply {
+                if (token.isNotEmpty()) header("Authorization", "Bearer $token")
+            }
+    }
+
+    suspend fun ping(rawUrl: String): PingInfo = withContext(Dispatchers.IO) {
+        val base = AppPreferences.normalizeUrl(rawUrl)
+        if (base.isEmpty()) throw IOException("地址为空")
+        val req = Request.Builder().url("$base/api/ping").get().build()
+        val obj = executeJson(req, probeClient)
+        PingInfo(
+            serverId = obj.optString("server_id"),
+            serverName = obj.optString("server_name", "DropDock"),
+            version = obj.optString("version"),
+            protocol = obj.optInt("protocol", 1),
+            defaultWanChunkMb = obj.optInt("default_wan_chunk_mb", 8),
+            defaultLanChunkMb = obj.optInt("default_lan_chunk_mb", 16),
+            sessionTtlHours = obj.optInt("session_ttl_hours", 24),
+            invalidateOnRestart = obj.optBoolean("invalidate_on_restart", true),
+        )
+    }
+
+    suspend fun probeNode(node: ServerNode): ProbeResult = coroutineScope {
+        val lanUrl = AppPreferences.normalizeUrl(node.lanUrl)
+        val wanUrl = AppPreferences.normalizeUrl(node.wanUrl)
+        val lanDeferred = async { if (lanUrl.isNotEmpty()) runCatching { ping(lanUrl) }.getOrNull() else null }
+        val wanDeferred = async { if (wanUrl.isNotEmpty()) runCatching { ping(wanUrl) }.getOrNull() else null }
+
+        val lanPing = lanDeferred.await()?.takeIf { node.serverId.isEmpty() || it.serverId == node.serverId }
+        val wanPing = wanDeferred.await()?.takeIf { node.serverId.isEmpty() || it.serverId == node.serverId }
+
+        val chosen = if (node.preferLan) {
+            when {
+                lanPing != null -> Triple("lan", lanUrl, lanPing)
+                wanPing != null -> Triple("wan", wanUrl, wanPing)
+                else -> Triple("offline", "", null)
+            }
+        } else {
+            when {
+                wanPing != null -> Triple("wan", wanUrl, wanPing)
+                lanPing != null -> Triple("lan", lanUrl, lanPing)
+                else -> Triple("offline", "", null)
+            }
+        }
+
+        ProbeResult(
+            nodeId = node.id,
+            channel = chosen.first,
+            activeUrl = chosen.second,
+            lanOk = lanPing != null,
+            wanOk = wanPing != null,
+            ping = chosen.third,
+            error = if (chosen.third == null) "无法连接局域网或公网地址（或 server_id 不匹配）" else null,
+        )
+    }
+
+    suspend fun login(baseUrl: String, password: String, ttlHours: Int? = null): LoginResponse =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().apply {
+                put("password", password)
+                if (ttlHours != null && ttlHours > 0) put("ttl_hours", ttlHours)
+            }
+            val req = authBuilder(baseUrl, "/api/auth/login", "")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+            val obj = executeJson(req)
+            LoginResponse(
+                token = obj.getString("token"),
+                expiresAt = obj.optLong("expires_at"),
+                ttlHours = obj.optInt("ttl_hours", 24),
+                serverId = obj.optString("server_id"),
+                serverName = obj.optString("server_name"),
+            )
+        }
+
+    suspend fun authMe(baseUrl: String, token: String): AuthMeInfo = withContext(Dispatchers.IO) {
+        val req = authBuilder(baseUrl, "/api/auth/me", token).get().build()
+        val obj = executeJson(req)
+        AuthMeInfo(
+            expiresAt = obj.optLong("expires_at"),
+            serverId = obj.optString("server_id"),
+            serverName = obj.optString("server_name"),
+            sessionTtlHours = obj.optInt("session_ttl_hours", 24),
+            invalidateOnRestart = obj.optBoolean("invalidate_on_restart", true),
+        )
+    }
+
+    suspend fun listRoots(baseUrl: String, token: String): List<StorageRoot> = withContext(Dispatchers.IO) {
+        val obj = executeJson(authBuilder(baseUrl, "/api/roots", token).get().build())
+        val arr = obj.optJSONArray("roots") ?: JSONArray()
+        (0 until arr.length()).map { i ->
+            val r = arr.getJSONObject(i)
+            StorageRoot(
+                id = r.getString("id"),
+                name = r.optString("name", r.getString("id")),
+                totalBytes = r.optLong("total_bytes"),
+                freeBytes = r.optLong("free_bytes"),
+            )
+        }
+    }
+
+    suspend fun listFiles(
+        baseUrl: String,
+        token: String,
+        rootId: String,
+        path: String,
+        query: String = "",
+    ): List<FileEntry> = withContext(Dispatchers.IO) {
+        val qs = buildString {
+            append("/api/files?root=").append(enc(rootId))
+            append("&path=").append(enc(path))
+            if (query.isNotBlank()) append("&q=").append(enc(query))
+        }
+        val obj = executeJson(authBuilder(baseUrl, qs, token).get().build())
+        val arr = obj.optJSONArray("entries") ?: JSONArray()
+        (0 until arr.length()).map { i ->
+            val e = arr.getJSONObject(i)
+            FileEntry(
+                name = e.getString("name"),
+                path = e.getString("path"),
+                isDir = e.optBoolean("is_dir"),
+                size = e.optLong("size"),
+                mtime = e.optLong("mtime"),
+            )
+        }
+    }
+
+    suspend fun mkdir(baseUrl: String, token: String, rootId: String, path: String) = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("root_id", rootId)
+            put("path", path)
+        }
+        executeJson(authBuilder(baseUrl, "/api/files/mkdir", token).post(body.toString().toRequestBody(jsonMediaType)).build())
+    }
+
+    suspend fun rename(baseUrl: String, token: String, rootId: String, path: String, newName: String) =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().apply {
+                put("root_id", rootId)
+                put("path", path)
+                put("new_name", newName)
+            }
+            executeJson(authBuilder(baseUrl, "/api/files/rename", token).post(body.toString().toRequestBody(jsonMediaType)).build())
+        }
+
+    suspend fun deleteFiles(baseUrl: String, token: String, rootId: String, paths: List<String>, permanent: Boolean = false) =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().apply {
+                put("root_id", rootId)
+                put("paths", JSONArray(paths))
+                put("permanent", permanent)
+            }
+            executeJson(authBuilder(baseUrl, "/api/files", token).delete(body.toString().toRequestBody(jsonMediaType)).build())
+        }
+
+    suspend fun downloadFile(
+        baseUrl: String,
+        token: String,
+        rootId: String,
+        path: String,
+        output: OutputStream,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ) = withContext(Dispatchers.IO) {
+        val req = authBuilder(baseUrl, "/api/files/download?root=${enc(rootId)}&path=${enc(path)}", token)
+            .get()
+            .build()
+        transferClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiHttpException(resp.code, "DOWNLOAD_FAILED", "下载失败 (${resp.code})")
+            val body = resp.body ?: throw IOException("空响应体")
+            val total = body.contentLength()
+            val buf = ByteArray(64 * 1024)
+            var copied = 0L
+            body.byteStream().use { ins ->
+                while (true) {
+                    val n = ins.read(buf)
+                    if (n < 0) break
+                    output.write(buf, 0, n)
+                    copied += n
+                    onProgress(copied, total)
+                }
+            }
+            output.flush()
+        }
+    }
+
+    suspend fun listTrash(baseUrl: String, token: String): List<TrashItem> = withContext(Dispatchers.IO) {
+        val obj = executeJson(authBuilder(baseUrl, "/api/trash", token).get().build())
+        val arr = obj.optJSONArray("items") ?: JSONArray()
+        (0 until arr.length()).map { i ->
+            val it = arr.getJSONObject(i)
+            TrashItem(
+                id = it.getString("id"),
+                rootId = it.getString("root_id"),
+                originalPath = it.getString("original_path"),
+                name = it.getString("name"),
+                isDir = it.optBoolean("is_dir"),
+                size = it.optLong("size"),
+                deletedAt = it.optLong("deleted_at"),
+                expiresAt = it.optLong("expires_at"),
+            )
+        }
+    }
+
+    suspend fun restoreTrash(baseUrl: String, token: String, ids: List<String>) = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("ids", JSONArray(ids))
+        executeJson(authBuilder(baseUrl, "/api/trash/restore", token).post(body.toString().toRequestBody(jsonMediaType)).build())
+    }
+
+    suspend fun purgeTrash(baseUrl: String, token: String, ids: List<String> = emptyList(), all: Boolean = false) =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().apply {
+                put("ids", JSONArray(ids))
+                put("all", all)
+            }
+            executeJson(authBuilder(baseUrl, "/api/trash", token).delete(body.toString().toRequestBody(jsonMediaType)).build())
+        }
+
+    suspend fun listLinks(baseUrl: String, token: String): List<ShareLinkItem> = withContext(Dispatchers.IO) {
+        val obj = executeJson(authBuilder(baseUrl, "/api/links", token).get().build())
+        val arr = obj.optJSONArray("links") ?: JSONArray()
+        (0 until arr.length()).map { i -> parseLink(arr.getJSONObject(i)) }
+    }
+
+    suspend fun createLink(
+        baseUrl: String,
+        token: String,
+        type: String,
+        rootId: String,
+        relPath: String,
+        password: String = "",
+        allowList: Boolean = false,
+        expiresInHours: Int = 168,
+    ): ShareLinkItem = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("type", type)
+            put("root_id", rootId)
+            put("rel_path", relPath)
+            if (password.isNotBlank()) put("password", password)
+            put("allow_list", allowList)
+            put("expires_in_hours", expiresInHours)
+        }
+        val obj = executeJson(authBuilder(baseUrl, "/api/links", token).post(body.toString().toRequestBody(jsonMediaType)).build())
+        parseLink(obj)
+    }
+
+    suspend fun deleteLink(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/links/${enc(id)}", token).delete().build())
+    }
+
+    private fun parseLink(o: JSONObject): ShareLinkItem = ShareLinkItem(
+        id = o.getString("id"),
+        code = o.getString("code"),
+        type = o.getString("type"),
+        rootId = o.getString("root_id"),
+        relPath = o.optString("rel_path"),
+        hasPassword = o.optBoolean("has_password"),
+        allowList = o.optBoolean("allow_list"),
+        maxFileSize = o.optLong("max_file_size"),
+        maxTotalSize = o.optLong("max_total_size"),
+        usedTotalSize = o.optLong("used_total_size"),
+        maxDownloads = o.optInt("max_downloads"),
+        downloadCount = o.optInt("download_count"),
+        expiresAt = o.optLong("expires_at"),
+        createdAt = o.optLong("created_at"),
+        isDir = o.optBoolean("is_dir"),
+    )
+
+    suspend fun initUpload(
+        baseUrl: String,
+        token: String,
+        rootId: String,
+        targetDir: String,
+        filename: String,
+        fileSize: Long,
+        fingerprint: String,
+        conflictPolicy: ConflictPolicy,
+        preferredChunkSize: Long,
+    ): InitUploadResponse = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("root_id", rootId)
+            put("target_dir", targetDir)
+            put("filename", filename)
+            put("file_size", fileSize)
+            put("fingerprint", fingerprint)
+            put("conflict_policy", conflictPolicy.apiValue)
+            put("preferred_chunk_size", preferredChunkSize)
+        }
+        val obj = executeJson(authBuilder(baseUrl, "/api/uploads/init", token).post(body.toString().toRequestBody(jsonMediaType)).build())
+        val chunksArr = obj.optJSONArray("uploaded_chunks") ?: JSONArray()
+        val uploaded = (0 until chunksArr.length()).map { chunksArr.getInt(it) }
+        InitUploadResponse(
+            uploadId = obj.getString("upload_id"),
+            chunkSize = obj.getLong("chunk_size"),
+            totalChunks = obj.getInt("total_chunks"),
+            uploadedChunks = uploaded,
+            uploadedBytes = obj.optLong("uploaded_bytes"),
+            resumed = obj.optBoolean("resumed"),
+        )
+    }
+
+    suspend fun uploadChunk(
+        baseUrl: String,
+        token: String,
+        uploadId: String,
+        chunkIndex: Int,
+        chunkBytes: ByteArray,
+        chunkSha256: String,
+    ) = withContext(Dispatchers.IO) {
+        val req = authBuilder(baseUrl, "/api/uploads/${enc(uploadId)}/chunks/$chunkIndex", token)
+            .header("X-Chunk-SHA256", chunkSha256)
+            .put(chunkBytes.toRequestBody(binMediaType))
+            .build()
+        executeJson(req)
+    }
+
+    suspend fun completeUpload(baseUrl: String, token: String, uploadId: String): CompleteUploadResponse =
+        withContext(Dispatchers.IO) {
+            val req = authBuilder(baseUrl, "/api/uploads/${enc(uploadId)}/complete", token)
+                .post("{}".toRequestBody(jsonMediaType))
+                .build()
+            val obj = executeJson(req)
+            CompleteUploadResponse(
+                finalPath = obj.optString("final_path"),
+                filename = obj.optString("filename"),
+                size = obj.optLong("size"),
+                skipped = obj.optBoolean("skipped"),
+            )
+        }
+
+    suspend fun cancelUpload(baseUrl: String, token: String, uploadId: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            executeJson(authBuilder(baseUrl, "/api/uploads/${enc(uploadId)}", token).delete().build())
+        }
+    }
+}

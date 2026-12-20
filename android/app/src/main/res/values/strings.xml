@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DropDock</string>
+    <string name="nav_transfers">传输</string>
+    <string name="nav_files">文件</string>
+    <string name="nav_settings">设置</string>
+    <string name="back">返回</string>
+    <string name="clear">清除</string>
+    <string name="search_files_hint">筛选当前目录文件…</string>
+    <string name="channel_lan">LAN 内网直连</string>
+    <string name="channel_wan">WAN 公网</string>
+    <string name="channel_offline">离线</string>
+    <string name="notif_channel_name">DropDock 后台上传</string>
+    <string name="notif_channel_desc">显示大文件断点续传实时进度并保持后台不断传</string>
+</resources>
