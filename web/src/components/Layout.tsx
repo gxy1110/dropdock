@@ -4,13 +4,16 @@ import {
   ChevronDown,
   ChevronUp,
   FolderOpen,
+  Globe,
   HardDriveUpload,
   Link2,
   LogOut,
   Moon,
+  Server,
   Settings,
   Sun,
   Trash2,
+  Wifi,
 } from 'lucide-react';
 import { formatSpeed } from '../lib/format';
 import { useTransfers } from '../store/transfers';
@@ -22,6 +25,8 @@ interface Props {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   serverName: string;
+  desktopChannel?: 'lan' | 'wan' | 'offline' | '';
+  onOpenNodes?: () => void;
   dark: boolean;
   onToggleDark: () => void;
   onLogout: () => void;
@@ -32,6 +37,8 @@ export const Layout: React.FC<Props> = ({
   activeTab,
   onSelectTab,
   serverName,
+  desktopChannel,
+  onOpenNodes,
   dark,
   onToggleDark,
   onLogout,
@@ -52,16 +59,42 @@ export const Layout: React.FC<Props> = ({
     <div className="flex min-h-screen flex-col md:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white md:flex dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2.5 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-            <HardDriveUpload className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-white">DropDock</div>
-            <div className="truncate text-xs text-slate-500 dark:text-slate-400" title={serverName}>
-              {serverName}
+        <div className="border-b border-slate-200 px-4 py-4 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+              <HardDriveUpload className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-white">DropDock</div>
+              <div className="truncate text-xs text-slate-500 dark:text-slate-400" title={serverName}>
+                {serverName}
+              </div>
             </div>
           </div>
+          {onOpenNodes && (
+            <button
+              type="button"
+              onClick={onOpenNodes}
+              className="mt-3 flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-400 hover:bg-indigo-50/50 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-200"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <Server className="h-3.5 w-3.5 text-indigo-500" />
+                切换服务端
+              </span>
+              {desktopChannel === 'lan' && (
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                  <Wifi className="h-2.5 w-2.5" />
+                  LAN
+                </span>
+              )}
+              {desktopChannel === 'wan' && (
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+                  <Globe className="h-2.5 w-2.5" />
+                  WAN
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         <nav className="flex-1 space-y-1 p-3">

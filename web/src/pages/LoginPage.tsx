@@ -8,7 +8,8 @@ interface Props {
   maxSessionHours: number;
   invalidateOnRestart: boolean;
   sessionNotice?: string;
-  onSuccess: (expiresAt: number) => void;
+  onOpenNodes?: () => void;
+  onSuccess: (token: string, expiresAt: number) => void;
 }
 
 const PRESET_HOURS = [
@@ -27,6 +28,7 @@ export const LoginPage: React.FC<Props> = ({
   maxSessionHours,
   invalidateOnRestart,
   sessionNotice,
+  onOpenNodes,
   onSuccess,
 }) => {
   const [password, setPassword] = useState('');
@@ -57,7 +59,7 @@ export const LoginPage: React.FC<Props> = ({
     try {
       const res = await api.login(password, ttlHours);
       setAdminToken(res.token);
-      onSuccess(res.expires_at);
+      onSuccess(res.token, res.expires_at);
     } catch (err) {
       setError(err instanceof Error ? err.message : '登录失败');
     } finally {
@@ -132,6 +134,16 @@ export const LoginPage: React.FC<Props> = ({
             {loading ? '正在登录...' : '进入 DropDock'}
           </button>
         </form>
+
+        {onOpenNodes && (
+          <button
+            type="button"
+            onClick={onOpenNodes}
+            className="mt-3 w-full rounded-xl border border-slate-200 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            切换或管理服务端节点（LAN/WAN）
+          </button>
+        )}
 
         <p className="mt-5 text-center text-[11px] text-slate-400 dark:text-slate-500">
           {invalidateOnRestart

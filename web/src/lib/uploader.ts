@@ -24,7 +24,8 @@ export interface UploadTarget {
 
 export interface TransferTask {
   localId: string;
-  file: File;
+  file?: File;
+  localPath?: string;
   filename: string;
   fileSize: number;
   target: UploadTarget;
@@ -37,6 +38,7 @@ export interface TransferTask {
   speedBps: number;
   etaSec: number;
   status: TaskStatus;
+  channel?: string;
   resumed: boolean;
   finalPath?: string;
   skipped?: boolean;
@@ -183,10 +185,12 @@ export async function runChunkedUpload(
   const prefix = getApiPrefix(task.target);
   const token = getAuthTokenForTarget(task.target);
   const cfg = getConfig();
+  if (!task.file) throw new Error('missing local file handle');
+  const fileObj = task.file;
 
   // Step 1: Compute fast sampled fingerprint (<50ms)
   onPatch({ status: 'hashing', error: undefined });
-  const fingerprint = await computeFastFingerprint(task.file);
+  const fingerprint = await computeFastFingerprint(fileObj);
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
 
   // Step 2: Init or resume upload session
@@ -272,7 +276,7 @@ export async function runChunkedUpload(
       const end = Math.min(task.fileSize, start + session.chunk_size);
       const chunkLen = end - start;
 
-      const chunkBuf = await task.file.slice(start, end).arrayBuffer();
+      const chunkBuf = await fileObj.slice(start, end).arrayBuffer();
       const chunkHash = await sha256Hex(chunkBuf);
 
       let attempt = 0;

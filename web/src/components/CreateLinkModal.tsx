@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Check, Copy, Link2 } from 'lucide-react';
-import { api, ShareLinkItem } from '../lib/api';
+import { api, getApiBaseUrl, ShareLinkItem } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { Modal } from './Modal';
 
@@ -45,8 +45,9 @@ export const CreateLinkModal: React.FC<Props> = ({
     onClose();
   };
 
+  const linkOrigin = getApiBaseUrl() || window.location.origin;
   const fullUrl = created
-    ? `${window.location.origin}/${created.type === 'collect' ? 'c' : 's'}/${created.code}`
+    ? `${linkOrigin}/${created.type === 'collect' ? 'c' : 's'}/${created.code}`
     : '';
 
   const handleSubmit = async (e: React.FormEvent) => {

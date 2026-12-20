@@ -1,0 +1,26 @@
+[package]
+name = "dropdock-desktop"
+version = "0.1.0"
+description = "DropDock Desktop Client — Resumable large-file uploader with LAN/WAN switching"
+authors = ["DropDock"]
+edition = "2021"
+
+[lib]
+name = "dropdock_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+walkdir = "2"

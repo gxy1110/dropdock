@@ -130,12 +130,38 @@ export class ApiError extends Error {
 }
 
 const TOKEN_KEY = 'dropdock_admin_token';
+let runtimeBaseUrl = '';
+let runtimeDesktopToken: string | null = null;
+let runtimeActiveNodeId = '';
+
+export function getApiBaseUrl(): string {
+  return runtimeBaseUrl;
+}
+
+export function setApiBaseUrl(url: string) {
+  runtimeBaseUrl = url.replace(/\/+$/, '');
+}
+
+export function getActiveNodeId(): string {
+  return runtimeActiveNodeId;
+}
+
+export function setActiveNodeContext(nodeId: string, baseUrl: string, token: string) {
+  runtimeActiveNodeId = nodeId;
+  runtimeBaseUrl = baseUrl.replace(/\/+$/, '');
+  runtimeDesktopToken = token;
+}
 
 export function getAdminToken(): string {
+  if (runtimeDesktopToken !== null) return runtimeDesktopToken;
   return localStorage.getItem(TOKEN_KEY) || '';
 }
 
 export function setAdminToken(token: string) {
+  if (runtimeDesktopToken !== null) {
+    runtimeDesktopToken = token;
+    return;
+  }
   if (token) localStorage.setItem(TOKEN_KEY, token);
   else localStorage.removeItem(TOKEN_KEY);
 }
@@ -144,7 +170,8 @@ export async function apiFetch<T>(
   path: string,
   options: RequestInit & { token?: string; baseUrl?: string } = {},
 ): Promise<T> {
-  const { token, baseUrl = '', headers, ...rest } = options;
+  const { token, baseUrl, headers, ...rest } = options;
+  const resolvedBase = baseUrl !== undefined ? baseUrl : runtimeBaseUrl;
   const authToken = token !== undefined ? token : getAdminToken();
   const h = new Headers(headers);
   if (authToken) h.set('Authorization', `Bearer ${authToken}`);
@@ -152,7 +179,7 @@ export async function apiFetch<T>(
     h.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${baseUrl}${path}`, { ...rest, headers: h });
+  const res = await fetch(`${resolvedBase}${path}`, { ...rest, headers: h });
   if (!res.ok) {
     let code = 'HTTP_ERROR';
     let msg = `请求失败 (${res.status})`;
@@ -175,7 +202,7 @@ export async function apiFetch<T>(
 }
 
 export const api = {
-  ping: (baseUrl = '') => apiFetch<PingResponse>('/api/ping', { token: '', baseUrl }),
+  ping: (baseUrl?: string) => apiFetch<PingResponse>('/api/ping', { token: '', baseUrl }),
   login: (password: string, ttl_hours?: number) =>
     apiFetch<{ token: string; expires_at: number; ttl_hours: number; server_id: string; server_name: string }>(
       '/api/auth/login',
@@ -208,10 +235,10 @@ export const api = {
     apiFetch('/api/files', { method: 'DELETE', body: JSON.stringify({ root_id, paths, permanent }) }),
   downloadUrl: (root: string, path: string) => {
     const params = new URLSearchParams({ root, path, token: getAdminToken() });
-    return `/api/files/download?${params.toString()}`;
+    return `${runtimeBaseUrl}/api/files/download?${params.toString()}`;
   },
   downloadZip: async (root_id: string, paths: string[], archive_name?: string) => {
-    const res = await fetch('/api/files/download-zip', {
+    const res = await fetch(`${runtimeBaseUrl}/api/files/download-zip`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${getAdminToken()}`,

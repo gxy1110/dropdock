@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Clock, HardDrive, Lock, LogOut, Save, ShieldCheck } from 'lucide-react';
-import { RuntimeSettings, SettingsResponse, api, setAdminToken } from '../lib/api';
+import { RuntimeSettings, SettingsResponse, api, getActiveNodeId, setAdminToken } from '../lib/api';
+import { desktopBridge, isTauriDesktop } from '../lib/desktop';
 import { formatTime } from '../lib/format';
 
 interface Props {
@@ -74,6 +75,9 @@ export const SettingsPage: React.FC<Props> = ({
       const res = await api.changePassword(curPw, newPw);
       if (res.token) {
         setAdminToken(res.token);
+        if (isTauriDesktop() && getActiveNodeId()) {
+          await desktopBridge.nodesUpdateToken(getActiveNodeId(), res.token).catch(() => {});
+        }
         if (res.expires_at) onSessionUpdated(res.expires_at);
       }
       setCurPw('');

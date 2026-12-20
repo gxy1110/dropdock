@@ -23,6 +23,7 @@ npm-debug.log*
 pnpm-debug.log*
 
 # Desktop (Tauri)
+desktop/node_modules/
 desktop/target/
 desktop/src-tauri/target/
 

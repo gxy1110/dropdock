@@ -16,8 +16,8 @@
 ```text
 .
 ├── server/                 # Go 服务端（单二进制内嵌 Web + 纯 Go SQLite）
-├── web/                    # React + TypeScript + Vite + Tailwind 前端
-├── desktop/                # [Phase 2] Tauri 2 桌面端外壳与 Rust 流式上传内核
+├── web/                    # React + TypeScript + Vite + Tailwind（Web & 桌面端共享 UI）
+├── desktop/                # [Phase 2] Tauri 2 桌面端（Rust 原生流式上传 + 托盘保活 + 多节点 LAN/WAN 切网）
 ├── android/                # [Phase 3] Android 原生客户端（Kotlin + DesignKit + 前台保活）
 ├── deploy/
 │   ├── Dockerfile          # 多架构 (amd64/arm64) 容器构建

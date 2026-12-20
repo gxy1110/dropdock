@@ -20,12 +20,20 @@ import {
 import { CreateLinkModal } from '../components/CreateLinkModal';
 import { Modal } from '../components/Modal';
 import { FileEntry, StorageRoot, api } from '../lib/api';
+import { desktopBridge, isTauriDesktop } from '../lib/desktop';
 import { extractDroppedFiles, extractInputFiles } from '../lib/dnd';
 import { formatBytes, formatTime } from '../lib/format';
 import { useTransfers } from '../store/transfers';
 
 export const FilesPage: React.FC<{ onOpenTransfers: () => void }> = ({ onOpenTransfers }) => {
-  const { enqueueFiles, lastCompletedAt } = useTransfers();
+  const {
+    enqueueFiles,
+    enqueueDesktopPaths,
+    pickAndUploadDesktopFiles,
+    pickAndUploadDesktopFolder,
+    isDesktopEngine,
+    lastCompletedAt,
+  } = useTransfers();
 
   const [roots, setRoots] = useState<StorageRoot[]>([]);
   const [activeRoot, setActiveRoot] = useState('');
@@ -90,6 +98,47 @@ export const FilesPage: React.FC<{ onOpenTransfers: () => void }> = ({ onOpenTra
   useEffect(() => {
     loadFiles();
   }, [loadFiles, lastCompletedAt]);
+
+  // Desktop native OS drag-and-drop -> stream straight from disk via Rust engine
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    desktopBridge
+      .onFilesDropped((paths) => {
+        if (!active || !paths.length || !activeRoot) return;
+        enqueueDesktopPaths(paths, activeRoot, curPath).then(() => onOpenTransfers());
+      })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [activeRoot, curPath, enqueueDesktopPaths, onOpenTransfers]);
+
+  const handleUploadFilesClick = async () => {
+    if (isDesktopEngine) {
+      if (!activeRoot) return;
+      const picked = await pickAndUploadDesktopFiles(activeRoot, curPath);
+      if (picked) onOpenTransfers();
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
+  const handleUploadFolderClick = async () => {
+    if (isDesktopEngine) {
+      if (!activeRoot) return;
+      const picked = await pickAndUploadDesktopFolder(activeRoot, curPath);
+      if (picked) onOpenTransfers();
+      return;
+    }
+    folderInputRef.current?.click();
+  };
 
   const handleUploadPicked = (dropped: ReturnType<typeof extractInputFiles>) => {
     if (!dropped.length || !activeRoot) return;
@@ -268,7 +317,7 @@ export const FilesPage: React.FC<{ onOpenTransfers: () => void }> = ({ onOpenTra
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={handleUploadFilesClick}
             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-indigo-500"
           >
             <Upload className="h-4 w-4" />
@@ -276,7 +325,7 @@ export const FilesPage: React.FC<{ onOpenTransfers: () => void }> = ({ onOpenTra
           </button>
           <button
             type="button"
-            onClick={() => folderInputRef.current?.click()}
+            onClick={handleUploadFolderClick}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <FolderUp className="h-4 w-4" />

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, Download, Eye, EyeOff, Lock, RefreshCw, Trash2, Upload } from 'lucide-react';
-import { ShareLinkItem, api } from '../lib/api';
+import { ShareLinkItem, api, getApiBaseUrl } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { formatBytes, formatTime } from '../lib/format';
 
@@ -23,8 +23,10 @@ export const LinksPage: React.FC = () => {
     load();
   }, [load]);
 
+  const linkOrigin = getApiBaseUrl() || window.location.origin;
+
   const copyLink = async (lnk: ShareLinkItem) => {
-    const url = `${window.location.origin}/${lnk.type === 'collect' ? 'c' : 's'}/${lnk.code}`;
+    const url = `${linkOrigin}/${lnk.type === 'collect' ? 'c' : 's'}/${lnk.code}`;
     const ok = await copyText(url);
     if (ok) {
       setCopiedId(lnk.id);
@@ -67,7 +69,7 @@ export const LinksPage: React.FC = () => {
         ) : (
           links.map((lnk) => {
             const expired = lnk.expires_at > 0 && Date.now() / 1000 > lnk.expires_at;
-            const url = `${window.location.origin}/${lnk.type === 'collect' ? 'c' : 's'}/${lnk.code}`;
+            const url = `${linkOrigin}/${lnk.type === 'collect' ? 'c' : 's'}/${lnk.code}`;
             return (
               <div
                 key={lnk.id}
