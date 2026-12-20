@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, Download, Eye, EyeOff, Lock, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { ShareLinkItem, api } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { formatBytes, formatTime } from '../lib/format';
 
 export const LinksPage: React.FC = () => {
@@ -24,9 +25,13 @@ export const LinksPage: React.FC = () => {
 
   const copyLink = async (lnk: ShareLinkItem) => {
     const url = `${window.location.origin}/${lnk.type === 'collect' ? 'c' : 's'}/${lnk.code}`;
-    await navigator.clipboard.writeText(url);
-    setCopiedId(lnk.id);
-    setTimeout(() => setCopiedId(''), 1800);
+    const ok = await copyText(url);
+    if (ok) {
+      setCopiedId(lnk.id);
+      setTimeout(() => setCopiedId(''), 1800);
+    } else {
+      window.prompt('当前浏览器限制自动复制，请手动复制链接：', url);
+    }
   };
 
   const handleDelete = async (id: string) => {

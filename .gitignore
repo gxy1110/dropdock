@@ -17,6 +17,7 @@ server/internal/webembed/dist/*
 # Web / Node
 web/node_modules/
 web/dist/
+*.tsbuildinfo
 *.log
 npm-debug.log*
 pnpm-debug.log*

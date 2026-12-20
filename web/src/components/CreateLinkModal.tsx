@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Check, Copy, Link2 } from 'lucide-react';
 import { api, ShareLinkItem } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { Modal } from './Modal';
 
 interface Props {
@@ -32,14 +33,15 @@ export const CreateLinkModal: React.FC<Props> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState<ShareLinkItem | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'fallback'>('idle');
+  const urlInputRef = useRef<HTMLInputElement>(null);
 
   const resetAndClose = () => {
     setCreated(null);
     setError('');
     setPassword('');
     setAllowList(false);
-    setCopied(false);
+    setCopyState('idle');
     onClose();
   };
 
@@ -75,9 +77,15 @@ export const CreateLinkModal: React.FC<Props> = ({
   const handleCopy = async () => {
     if (!fullUrl) return;
     const text = password.trim() ? `${fullUrl}\n提取码: ${password.trim()}` : fullUrl;
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const ok = await copyText(text);
+    if (ok) {
+      setCopyState('copied');
+      setTimeout(() => setCopyState('idle'), 2000);
+    } else {
+      urlInputRef.current?.focus();
+      urlInputRef.current?.select();
+      setCopyState('fallback');
+    }
   };
 
   return (
@@ -93,8 +101,10 @@ export const CreateLinkModal: React.FC<Props> = ({
             <label className="text-xs font-medium text-slate-500 dark:text-slate-400">访问地址</label>
             <div className="flex items-center gap-2">
               <input
+                ref={urlInputRef}
                 readOnly
                 value={fullUrl}
+                onFocus={(e) => e.currentTarget.select()}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-mono text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
               <button
@@ -102,10 +112,15 @@ export const CreateLinkModal: React.FC<Props> = ({
                 onClick={handleCopy}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-indigo-500"
               >
-                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                {copied ? '已复制' : '复制'}
+                {copyState === 'copied' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                {copyState === 'copied' ? '已复制' : '复制'}
               </button>
             </div>
+            {copyState === 'fallback' && (
+              <p className="text-xs text-amber-600 dark:text-amber-400">
+                当前浏览器限制自动写入剪贴板，已为你全选链接，请按 Ctrl+C 复制
+              </p>
+            )}
           </div>
           {password.trim() && (
             <p className="text-xs text-slate-500 dark:text-slate-400">

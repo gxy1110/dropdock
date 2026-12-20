@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"dropdock/server/internal/api"
 	"dropdock/server/internal/auth"
