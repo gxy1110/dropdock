@@ -1,0 +1,12 @@
+.git
+.github
+deploy/data
+deploy/uploads
+server/data
+server/bin
+web/node_modules
+web/dist
+dist-release
+desktop/target
+android/build
+android/.gradle
