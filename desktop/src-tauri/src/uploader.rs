@@ -473,48 +473,52 @@ impl TransferEngine {
         self.emit_snapshot(true).await;
     }
 
-    pub async fn kick(self: &Arc<Self>) {
-        const MAX_PARALLEL_FILES: usize = 2;
+    pub fn kick(
+        self: &Arc<Self>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            const MAX_PARALLEL_FILES: usize = 2;
 
-        let mut to_start = Vec::new();
-        {
-            let mut flags = self.active_flags.lock().await;
-            let guard = self.tasks.read().await;
-            for t in guard.iter() {
-                if flags.len() >= MAX_PARALLEL_FILES {
-                    break;
-                }
-                if t.status != "queued" || flags.contains_key(&t.local_id) {
-                    continue;
-                }
-                let cancel = Arc::new(AtomicBool::new(false));
-                flags.insert(t.local_id.clone(), cancel.clone());
-                to_start.push((t.local_id.clone(), cancel));
-            }
-        }
-
-        for (local_id, cancel) in to_start {
-            let engine = Arc::clone(self);
-            tokio::spawn(async move {
-                let res = engine.run_single_task(&local_id, cancel.clone()).await;
-                {
-                    engine.active_flags.lock().await.remove(&local_id);
-                }
-                if let Err(err_msg) = res {
-                    if !cancel.load(Ordering::Relaxed) {
-                        engine
-                            .patch_task(&local_id, true, |t| {
-                                t.status = "error".into();
-                                t.speed_bps = 0.0;
-                                t.eta_sec = 0.0;
-                                t.error = Some(err_msg.clone());
-                            })
-                            .await;
+            let mut to_start = Vec::new();
+            {
+                let mut flags = self.active_flags.lock().await;
+                let guard = self.tasks.read().await;
+                for t in guard.iter() {
+                    if flags.len() >= MAX_PARALLEL_FILES {
+                        break;
                     }
+                    if t.status != "queued" || flags.contains_key(&t.local_id) {
+                        continue;
+                    }
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    flags.insert(t.local_id.clone(), cancel.clone());
+                    to_start.push((t.local_id.clone(), cancel));
                 }
-                engine.kick().await;
-            });
-        }
+            }
+
+            for (local_id, cancel) in to_start {
+                let engine = Arc::clone(self);
+                tokio::spawn(async move {
+                    let res = engine.run_single_task(&local_id, cancel.clone()).await;
+                    {
+                        engine.active_flags.lock().await.remove(&local_id);
+                    }
+                    if let Err(err_msg) = res {
+                        if !cancel.load(Ordering::Relaxed) {
+                            engine
+                                .patch_task(&local_id, true, |t| {
+                                    t.status = "error".into();
+                                    t.speed_bps = 0.0;
+                                    t.eta_sec = 0.0;
+                                    t.error = Some(err_msg.clone());
+                                })
+                                .await;
+                        }
+                    }
+                    engine.kick().await;
+                });
+            }
+        })
     }
 
     async fn patch_task<F>(&self, local_id: &str, persist: bool, f: F)
