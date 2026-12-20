@@ -731,7 +731,7 @@ impl TransferEngine {
         let pending_arc = Arc::new(pending);
         let worker_count = cfg.concurrency.clamp(1, 6).min(pending_arc.len().max(1));
 
-        let mut handles = Vec::new();
+        let mut handles: Vec<tokio::task::JoinHandle<Result<(), String>>> = Vec::new();
         if !pending_arc.is_empty() {
             for _ in 0..worker_count {
                 let engine = Arc::clone(self);
@@ -751,7 +751,7 @@ impl TransferEngine {
                 let node_id_clone = node.id.clone();
                 let lid = local_id.to_string();
 
-                handles.push(tokio::spawn(async move -> Result<(), String> {
+                handles.push(tokio::spawn(async move {
                     loop {
                         if cancel_ref.load(Ordering::Relaxed) {
                             return Ok(());
