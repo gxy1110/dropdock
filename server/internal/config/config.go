@@ -25,16 +25,18 @@ type TLSConfig struct {
 }
 
 type Config struct {
-	Listen          string       `yaml:"listen"`
-	DataDir         string       `yaml:"data_dir"`
-	ServerName      string       `yaml:"server_name"`
-	Roots           []RootConfig `yaml:"roots"`
-	AdminPassword   string       `yaml:"admin_password"`
-	JWTSecret       string       `yaml:"jwt_secret"`
-	TrustedProxies  []string     `yaml:"trusted_proxies"`
-	TLS             TLSConfig    `yaml:"tls"`
-	MaxChunkSizeMB  int          `yaml:"max_chunk_size_mb"`
-	RateLimitPerMin int          `yaml:"rate_limit_per_min"`
+	Listen              string       `yaml:"listen"`
+	DataDir             string       `yaml:"data_dir"`
+	ServerName          string       `yaml:"server_name"`
+	Roots               []RootConfig `yaml:"roots"`
+	AdminPassword       string       `yaml:"admin_password"`
+	JWTSecret           string       `yaml:"jwt_secret"`
+	TrustedProxies      []string     `yaml:"trusted_proxies"`
+	TLS                 TLSConfig    `yaml:"tls"`
+	MaxChunkSizeMB      int          `yaml:"max_chunk_size_mb"`
+	RateLimitPerMin     int          `yaml:"rate_limit_per_min"`
+	SessionTTLHours     int          `yaml:"session_ttl_hours"`
+	InvalidateOnRestart *bool        `yaml:"invalidate_on_restart"`
 }
 
 func Default() *Config {
@@ -176,6 +178,16 @@ func applyEnv(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("DROPDOCK_RATE_LIMIT_PER_MIN")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.RateLimitPerMin = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("DROPDOCK_SESSION_TTL_HOURS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.SessionTTLHours = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("DROPDOCK_INVALIDATE_ON_RESTART")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.InvalidateOnRestart = &b
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("DROPDOCK_TRUSTED_PROXIES")); v != "" {

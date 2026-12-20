@@ -6,6 +6,8 @@ export interface PingResponse {
   default_wan_chunk_mb: number;
   default_lan_chunk_mb: number;
   max_chunk_size_mb: number;
+  session_ttl_hours: number;
+  invalidate_on_restart: boolean;
   server_time: number;
 }
 
@@ -96,6 +98,18 @@ export interface RuntimeSettings {
   upload_ttl_days: number;
   default_wan_chunk_mb: number;
   default_lan_chunk_mb: number;
+  session_ttl_hours: number;
+  invalidate_on_restart: boolean;
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  issued_at: number;
+  expires_at: number;
+  server_id: string;
+  server_name: string;
+  session_ttl_hours: number;
+  invalidate_on_restart: boolean;
 }
 
 export interface SettingsResponse {
@@ -162,14 +176,19 @@ export async function apiFetch<T>(
 
 export const api = {
   ping: (baseUrl = '') => apiFetch<PingResponse>('/api/ping', { token: '', baseUrl }),
-  login: (password: string) =>
-    apiFetch<{ token: string; expires_at: number; server_id: string; server_name: string }>('/api/auth/login', {
-      method: 'POST',
-      token: '',
-      body: JSON.stringify({ password }),
-    }),
+  login: (password: string, ttl_hours?: number) =>
+    apiFetch<{ token: string; expires_at: number; ttl_hours: number; server_id: string; server_name: string }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        token: '',
+        body: JSON.stringify({ password, ttl_hours }),
+      },
+    ),
+  me: () => apiFetch<AuthMeResponse>('/api/auth/me'),
+  logoutAll: () => apiFetch<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST' }),
   changePassword: (current_password: string, new_password: string) =>
-    apiFetch<{ ok: boolean }>('/api/auth/password', {
+    apiFetch<{ ok: boolean; token?: string; expires_at?: number }>('/api/auth/password', {
       method: 'POST',
       body: JSON.stringify({ current_password, new_password }),
     }),

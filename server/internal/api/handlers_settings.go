@@ -22,12 +22,14 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ServerName        *string `json:"server_name"`
-		TrashEnabled      *bool   `json:"trash_enabled"`
-		TrashTTLDays      *int    `json:"trash_ttl_days"`
-		UploadTTLDays     *int    `json:"upload_ttl_days"`
-		DefaultWANChunkMB *int    `json:"default_wan_chunk_mb"`
-		DefaultLANChunkMB *int    `json:"default_lan_chunk_mb"`
+		ServerName          *string `json:"server_name"`
+		TrashEnabled        *bool   `json:"trash_enabled"`
+		TrashTTLDays        *int    `json:"trash_ttl_days"`
+		UploadTTLDays       *int    `json:"upload_ttl_days"`
+		DefaultWANChunkMB   *int    `json:"default_wan_chunk_mb"`
+		DefaultLANChunkMB   *int    `json:"default_lan_chunk_mb"`
+		SessionTTLHours     *int    `json:"session_ttl_hours"`
+		InvalidateOnRestart *bool   `json:"invalidate_on_restart"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
@@ -52,6 +54,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.DefaultLANChunkMB != nil {
 			st.DefaultLANChunkMB = *req.DefaultLANChunkMB
+		}
+		if req.SessionTTLHours != nil {
+			st.SessionTTLHours = *req.SessionTTLHours
+		}
+		if req.InvalidateOnRestart != nil {
+			st.InvalidateOnRestart = *req.InvalidateOnRestart
 		}
 	})
 	if err != nil {

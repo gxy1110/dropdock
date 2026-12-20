@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,16 +28,19 @@ const (
 )
 
 type Claims struct {
-	Role      string `json:"role"`
-	LinkID    string `json:"link_id,omitempty"`
-	LinkCode  string `json:"link_code,omitempty"`
-	IssuedAt  int64  `json:"iat"`
-	ExpiresAt int64  `json:"exp"`
+	Role         string `json:"role"`
+	LinkID       string `json:"link_id,omitempty"`
+	LinkCode     string `json:"link_code,omitempty"`
+	BootID       string `json:"bid,omitempty"`
+	TokenVersion int    `json:"ver,omitempty"`
+	IssuedAt     int64  `json:"iat"`
+	ExpiresAt    int64  `json:"exp"`
 }
 
 type Service struct {
 	db             *storage.DB
 	secret         []byte
+	bootID         string
 	limiter        *RateLimiter
 	trustedProxies []*net.IPNet
 	trustedIPs     map[string]struct{}
@@ -80,6 +84,7 @@ func NewService(db *storage.DB, configSecret, initialAdminPassword string, trust
 	svc := &Service{
 		db:         db,
 		secret:     []byte(secretStr),
+		bootID:     storage.NewUUID(),
 		limiter:    NewRateLimiter(rateLimitPerMin, time.Minute),
 		trustedIPs: make(map[string]struct{}),
 	}
@@ -137,18 +142,56 @@ func (s *Service) ChangeAdminPassword(oldPW, newPW string) error {
 	if err != nil {
 		return err
 	}
-	return s.db.SetSetting("admin_password_hash", hash)
+	if err := s.db.SetSetting("admin_password_hash", hash); err != nil {
+		return err
+	}
+	return s.RevokeAllAdminTokens()
+}
+
+func (s *Service) TokenVersion() int {
+	val, ok, err := s.db.GetSetting("token_version")
+	if err != nil || !ok {
+		return 1
+	}
+	n, err := strconv.Atoi(val)
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
+}
+
+func (s *Service) RevokeAllAdminTokens() error {
+	return s.db.SetSetting("token_version", strconv.Itoa(s.TokenVersion()+1))
 }
 
 func (s *Service) IssueAdminToken(ttl time.Duration) (string, int64, error) {
 	now := time.Now()
 	exp := now.Add(ttl).Unix()
 	tok, err := s.sign(Claims{
-		Role:      RoleAdmin,
-		IssuedAt:  now.Unix(),
-		ExpiresAt: exp,
+		Role:         RoleAdmin,
+		BootID:       s.bootID,
+		TokenVersion: s.TokenVersion(),
+		IssuedAt:     now.Unix(),
+		ExpiresAt:    exp,
 	})
 	return tok, exp, err
+}
+
+func (s *Service) ValidateAdminClaims(claims *Claims) error {
+	if claims == nil || claims.Role != RoleAdmin {
+		return errors.New("not an admin token")
+	}
+	if claims.TokenVersion != s.TokenVersion() {
+		return errors.New("session has been revoked")
+	}
+	rt, err := s.db.GetRuntimeSettings()
+	if err != nil {
+		return err
+	}
+	if rt.InvalidateOnRestart && claims.BootID != s.bootID {
+		return errors.New("session invalidated after server restart")
+	}
+	return nil
 }
 
 func (s *Service) IssueLinkToken(role, linkID, linkCode string, ttl time.Duration) (string, int64, error) {

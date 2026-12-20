@@ -7,12 +7,16 @@ import (
 	"dropdock/server/internal/storage"
 )
 
-func TestJWTSignAndVerify(t *testing.T) {
-	db, err := storage.Open(t.TempDir())
+func TestJWTSignVerifyRestartAndRevoke(t *testing.T) {
+	dataDir := t.TempDir()
+	db, err := storage.Open(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if err := db.EnsureDefaults("Test"); err != nil {
+		t.Fatal(err)
+	}
 
 	svc, genPW, err := NewService(db, "", "secret123", nil, 10)
 	if err != nil {
@@ -35,13 +39,45 @@ func TestJWTSignAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claims.Role != RoleAdmin {
-		t.Fatalf("expected role=%s, got %s", RoleAdmin, claims.Role)
+	if err := svc.ValidateAdminClaims(claims); err != nil {
+		t.Fatalf("expected valid admin claims, got %v", err)
 	}
 
 	// Tampered token must fail
 	if _, err := svc.ParseToken(tok + "x"); err == nil {
 		t.Fatalf("expected tampered token to be rejected")
+	}
+
+	// Simulating server/container restart: new Service instance gets a fresh bootID.
+	restartedSvc, _, err := NewService(db, "", "", nil, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimsAfterRestart, err := restartedSvc.ParseToken(tok)
+	if err != nil {
+		t.Fatalf("signature should still parse: %v", err)
+	}
+	if err := restartedSvc.ValidateAdminClaims(claimsAfterRestart); err == nil {
+		t.Fatalf("expected old admin token to be invalidated after server restart by default")
+	}
+
+	// When invalidate_on_restart is disabled, old token remains valid until expiry.
+	_, err = db.UpdateRuntimeSettings(func(st *storage.RuntimeSettings) {
+		st.InvalidateOnRestart = false
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restartedSvc.ValidateAdminClaims(claimsAfterRestart); err != nil {
+		t.Fatalf("expected token to pass when invalidate_on_restart=false, got %v", err)
+	}
+
+	// Revoke all admin tokens (or password change) must immediately invalidate it.
+	if err := restartedSvc.RevokeAllAdminTokens(); err != nil {
+		t.Fatal(err)
+	}
+	if err := restartedSvc.ValidateAdminClaims(claimsAfterRestart); err == nil {
+		t.Fatalf("expected revoked admin token to be rejected")
 	}
 }
 

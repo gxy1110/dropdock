@@ -18,6 +18,9 @@ services:
       - DROPDOCK_ROOTS=uploads=默认存储=/data/uploads
       # 可选：首次启动管理员初始密码（留空则自动生成高强度随机密码并打印在 docker logs）
       # - DROPDOCK_ADMIN_PASSWORD=ChangeMe123!
+      # 可选：登录有效期（小时，默认 24）与重启容器后强制重新登录（默认 true）
+      # - DROPDOCK_SESSION_TTL_HOURS=24
+      # - DROPDOCK_INVALIDATE_ON_RESTART=true
       # 可选：反代信任网段（使用 Nginx/Lucky/Cloudflare Tunnel 时填写以获取真实访客 IP）
       # - DROPDOCK_TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12,192.168.0.0/16
     volumes:

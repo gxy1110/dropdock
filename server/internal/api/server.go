@@ -64,8 +64,10 @@ func (s *Server) registerRoutes() {
 
 	// Auth
 	s.mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	s.mux.HandleFunc("GET /api/auth/me", s.requireAdmin(s.handleAuthMe))
 	s.mux.HandleFunc("POST /api/auth/refresh", s.requireAdmin(s.handleRefreshToken))
 	s.mux.HandleFunc("POST /api/auth/password", s.requireAdmin(s.handleChangePassword))
+	s.mux.HandleFunc("POST /api/auth/logout-all", s.requireAdmin(s.handleLogoutAll))
 
 	// Roots & File management
 	s.mux.HandleFunc("GET /api/roots", s.requireAdmin(s.handleListRoots))
@@ -125,14 +127,16 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"server_id":            settings.ServerID,
-		"server_name":          settings.ServerName,
-		"version":              Version,
-		"protocol":             1,
-		"default_wan_chunk_mb": settings.DefaultWANChunkMB,
-		"default_lan_chunk_mb": settings.DefaultLANChunkMB,
-		"max_chunk_size_mb":    s.cfg.MaxChunkSizeMB,
-		"server_time":          time.Now().Unix(),
+		"server_id":             settings.ServerID,
+		"server_name":           settings.ServerName,
+		"version":               Version,
+		"protocol":              1,
+		"default_wan_chunk_mb":  settings.DefaultWANChunkMB,
+		"default_lan_chunk_mb":  settings.DefaultLANChunkMB,
+		"max_chunk_size_mb":     s.cfg.MaxChunkSizeMB,
+		"session_ttl_hours":     settings.SessionTTLHours,
+		"invalidate_on_restart": settings.InvalidateOnRestart,
+		"server_time":           time.Now().Unix(),
 	})
 }
 
@@ -190,8 +194,12 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		claims, err := s.auth.ParseToken(tok)
-		if err != nil || claims.Role != auth.RoleAdmin {
+		if err != nil {
 			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid or expired token")
+			return
+		}
+		if err := s.auth.ValidateAdminClaims(claims); err != nil {
+			writeError(w, http.StatusUnauthorized, "SESSION_INVALIDATED", err.Error())
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxKeyClaims, claims)

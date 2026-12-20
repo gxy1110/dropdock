@@ -18,13 +18,15 @@ type DB struct {
 }
 
 type RuntimeSettings struct {
-	ServerID          string `json:"server_id"`
-	ServerName        string `json:"server_name"`
-	TrashEnabled      bool   `json:"trash_enabled"`
-	TrashTTLDays      int    `json:"trash_ttl_days"`
-	UploadTTLDays     int    `json:"upload_ttl_days"`
-	DefaultWANChunkMB int    `json:"default_wan_chunk_mb"`
-	DefaultLANChunkMB int    `json:"default_lan_chunk_mb"`
+	ServerID            string `json:"server_id"`
+	ServerName          string `json:"server_name"`
+	TrashEnabled        bool   `json:"trash_enabled"`
+	TrashTTLDays        int    `json:"trash_ttl_days"`
+	UploadTTLDays       int    `json:"upload_ttl_days"`
+	DefaultWANChunkMB   int    `json:"default_wan_chunk_mb"`
+	DefaultLANChunkMB   int    `json:"default_lan_chunk_mb"`
+	SessionTTLHours     int    `json:"session_ttl_hours"`
+	InvalidateOnRestart bool   `json:"invalidate_on_restart"`
 }
 
 func Open(dataDir string) (*DB, error) {
@@ -179,12 +181,15 @@ func (d *DB) EnsureDefaults(defaultServerName string) error {
 	}
 
 	defaults := map[string]string{
-		"server_name":          defaultServerName,
-		"trash_enabled":        "true",
-		"trash_ttl_days":       "7",
-		"upload_ttl_days":      "7",
-		"default_wan_chunk_mb": "8",
-		"default_lan_chunk_mb": "16",
+		"server_name":           defaultServerName,
+		"trash_enabled":         "true",
+		"trash_ttl_days":        "7",
+		"upload_ttl_days":       "7",
+		"default_wan_chunk_mb":  "8",
+		"default_lan_chunk_mb":  "16",
+		"session_ttl_hours":     "24",
+		"invalidate_on_restart": "true",
+		"token_version":         "1",
 	}
 	for k, v := range defaults {
 		if _, ok, err := d.GetSetting(k); err != nil {
@@ -216,13 +221,15 @@ func (d *DB) GetRuntimeSettings() (RuntimeSettings, error) {
 	}
 
 	return RuntimeSettings{
-		ServerID:          getStr("server_id", ""),
-		ServerName:        getStr("server_name", "DropDock Server"),
-		TrashEnabled:      getStr("trash_enabled", "true") == "true",
-		TrashTTLDays:      getInt("trash_ttl_days", 7),
-		UploadTTLDays:     getInt("upload_ttl_days", 7),
-		DefaultWANChunkMB: getInt("default_wan_chunk_mb", 8),
-		DefaultLANChunkMB: getInt("default_lan_chunk_mb", 16),
+		ServerID:            getStr("server_id", ""),
+		ServerName:          getStr("server_name", "DropDock Server"),
+		TrashEnabled:        getStr("trash_enabled", "true") == "true",
+		TrashTTLDays:        getInt("trash_ttl_days", 7),
+		UploadTTLDays:       getInt("upload_ttl_days", 7),
+		DefaultWANChunkMB:   getInt("default_wan_chunk_mb", 8),
+		DefaultLANChunkMB:   getInt("default_lan_chunk_mb", 16),
+		SessionTTLHours:     getInt("session_ttl_hours", 24),
+		InvalidateOnRestart: getStr("invalidate_on_restart", "true") == "true",
 	}, nil
 }
 
@@ -260,14 +267,22 @@ func (d *DB) UpdateRuntimeSettings(patch func(*RuntimeSettings)) (RuntimeSetting
 	if cur.DefaultLANChunkMB > 64 {
 		cur.DefaultLANChunkMB = 64
 	}
+	if cur.SessionTTLHours < 1 {
+		cur.SessionTTLHours = 1
+	}
+	if cur.SessionTTLHours > 720 {
+		cur.SessionTTLHours = 720
+	}
 
 	pairs := map[string]string{
-		"server_name":          cur.ServerName,
-		"trash_enabled":        strconv.FormatBool(cur.TrashEnabled),
-		"trash_ttl_days":       strconv.Itoa(cur.TrashTTLDays),
-		"upload_ttl_days":      strconv.Itoa(cur.UploadTTLDays),
-		"default_wan_chunk_mb": strconv.Itoa(cur.DefaultWANChunkMB),
-		"default_lan_chunk_mb": strconv.Itoa(cur.DefaultLANChunkMB),
+		"server_name":           cur.ServerName,
+		"trash_enabled":         strconv.FormatBool(cur.TrashEnabled),
+		"trash_ttl_days":        strconv.Itoa(cur.TrashTTLDays),
+		"upload_ttl_days":       strconv.Itoa(cur.UploadTTLDays),
+		"default_wan_chunk_mb":  strconv.Itoa(cur.DefaultWANChunkMB),
+		"default_lan_chunk_mb":  strconv.Itoa(cur.DefaultLANChunkMB),
+		"session_ttl_hours":     strconv.Itoa(cur.SessionTTLHours),
+		"invalidate_on_restart": strconv.FormatBool(cur.InvalidateOnRestart),
 	}
 	for k, v := range pairs {
 		if err := d.SetSetting(k, v); err != nil {

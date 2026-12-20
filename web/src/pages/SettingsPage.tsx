@@ -1,9 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { HardDrive, Lock, Save, ShieldCheck } from 'lucide-react';
-import { RuntimeSettings, SettingsResponse, api } from '../lib/api';
+import { Clock, HardDrive, Lock, LogOut, Save, ShieldCheck } from 'lucide-react';
+import { RuntimeSettings, SettingsResponse, api, setAdminToken } from '../lib/api';
+import { formatTime } from '../lib/format';
 
-export const SettingsPage: React.FC<{ onServerNameChanged: (name: string) => void }> = ({
+interface Props {
+  sessionExpiresAt: number;
+  onServerNameChanged: (name: string) => void;
+  onLoggedOutAll: () => void;
+  onSessionUpdated: (expiresAt: number) => void;
+}
+
+const TTL_PRESETS = [
+  { label: '1 小时', hours: 1 },
+  { label: '6 小时', hours: 6 },
+  { label: '12 小时', hours: 12 },
+  { label: '24 小时', hours: 24 },
+  { label: '7 天', hours: 168 },
+  { label: '30 天', hours: 720 },
+];
+
+export const SettingsPage: React.FC<Props> = ({
+  sessionExpiresAt,
   onServerNameChanged,
+  onLoggedOutAll,
+  onSessionUpdated,
 }) => {
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [form, setForm] = useState<RuntimeSettings | null>(null);
@@ -35,10 +55,12 @@ export const SettingsPage: React.FC<{ onServerNameChanged: (name: string) => voi
         upload_ttl_days: form.upload_ttl_days,
         default_wan_chunk_mb: form.default_wan_chunk_mb,
         default_lan_chunk_mb: form.default_lan_chunk_mb,
+        session_ttl_hours: form.session_ttl_hours,
+        invalidate_on_restart: form.invalidate_on_restart,
       });
       setForm(res.runtime);
       onServerNameChanged(res.runtime.server_name);
-      setNotice('运行参数已保存并实时生效');
+      setNotice('运行参数与登录策略已保存并实时生效');
     } finally {
       setSaving(false);
     }
@@ -49,13 +71,23 @@ export const SettingsPage: React.FC<{ onServerNameChanged: (name: string) => voi
     setPwMsg('');
     setPwErr('');
     try {
-      await api.changePassword(curPw, newPw);
+      const res = await api.changePassword(curPw, newPw);
+      if (res.token) {
+        setAdminToken(res.token);
+        if (res.expires_at) onSessionUpdated(res.expires_at);
+      }
       setCurPw('');
       setNewPw('');
-      setPwMsg('管理员密码已更新');
+      setPwMsg('管理员密码已更新，其他已登录设备已强制下线');
     } catch (err) {
       setPwErr(err instanceof Error ? err.message : '修改密码失败');
     }
+  };
+
+  const handleLogoutAll = async () => {
+    if (!window.confirm('确定注销所有已登录设备（包括当前浏览器）吗？')) return;
+    await api.logoutAll();
+    onLoggedOutAll();
   };
 
   if (!data || !form) {
@@ -74,9 +106,9 @@ export const SettingsPage: React.FC<{ onServerNameChanged: (name: string) => voi
       {/* Runtime Hot-Editable Settings */}
       <form
         onSubmit={handleSaveRuntime}
-        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+        className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
       >
-        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">运行参数（热生效）</h2>
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">运行与传输参数（热生效）</h2>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="space-y-1">
@@ -150,6 +182,73 @@ export const SettingsPage: React.FC<{ onServerNameChanged: (name: string) => voi
               />
             </label>
           )}
+        </div>
+
+        {/* Session & Login TTL Policy */}
+        <div className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-indigo-500" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">登录有效期与重启安全策略</h3>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">
+                默认/最大登录有效期（小时，1–720，新登录生效）
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={720}
+                value={form.session_ttl_hours}
+                onChange={(e) => setForm({ ...form, session_ttl_hours: Number(e.target.value) })}
+                className="w-24 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {TTL_PRESETS.map((p) => (
+                <button
+                  key={p.hours}
+                  type="button"
+                  onClick={() => setForm({ ...form, session_ttl_hours: p.hours })}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                    form.session_ttl_hours === p.hours
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="flex cursor-pointer items-start gap-2.5 pt-1">
+            <input
+              type="checkbox"
+              checked={form.invalidate_on_restart}
+              onChange={(e) => setForm({ ...form, invalidate_on_restart: e.target.checked })}
+              className="mt-0.5 h-4 w-4 rounded text-indigo-600"
+            />
+            <span className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              <strong className="font-medium text-slate-800 dark:text-slate-100">重启容器/服务端后强制重新登录</strong>
+              （默认开启：服务端重启后立即作废所有旧管理员会话，访问面板必须重新输入密码）
+            </span>
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-slate-800">
+            <span className="tabular-nums">
+              当前浏览器会话过期时间：{sessionExpiresAt ? formatTime(sessionExpiresAt) : '--'}
+            </span>
+            <button
+              type="button"
+              onClick={handleLogoutAll}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-400 dark:hover:bg-rose-950/40"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              注销所有已登录设备
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center justify-between pt-1">

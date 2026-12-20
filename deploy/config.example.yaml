@@ -31,6 +31,12 @@ max_chunk_size_mb: 64
 # 同一 IP 每分钟允许的登录/提取码尝试次数（防暴力破解）
 rate_limit_per_min: 20
 
+# 管理员默认/最大登录有效期（小时，范围 1-720，默认 24；也可在 Web 设置页热修改）
+session_ttl_hours: 24
+
+# 重启服务端/容器后是否强制原有管理员会话失效（默认 true；也可在 Web 设置页热修改）
+invalidate_on_restart: true
+
 # 受信任的反向代理 IP/CIDR（启用后将解析 CF-Connecting-IP / X-Forwarded-For）
 trusted_proxies:
   - "127.0.0.1"

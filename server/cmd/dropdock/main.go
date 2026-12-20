@@ -46,6 +46,16 @@ func main() {
 	if err := db.EnsureDefaults(cfg.ServerName); err != nil {
 		log.Fatalf("init defaults failed: %v", err)
 	}
+	if cfg.SessionTTLHours > 0 || cfg.InvalidateOnRestart != nil {
+		_, _ = db.UpdateRuntimeSettings(func(st *storage.RuntimeSettings) {
+			if cfg.SessionTTLHours > 0 {
+				st.SessionTTLHours = cfg.SessionTTLHours
+			}
+			if cfg.InvalidateOnRestart != nil {
+				st.InvalidateOnRestart = *cfg.InvalidateOnRestart
+			}
+		})
+	}
 
 	authSvc, generatedPW, err := auth.NewService(
 		db,
