@@ -1,0 +1,26 @@
+services:
+  dropdock:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    # 发布镜像后可替换为: image: ghcr.io/<your-user>/dropdock:latest
+    container_name: dropdock
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    stop_grace_period: 20s
+    environment:
+      - TZ=Asia/Shanghai
+      - DROPDOCK_LISTEN=:8080
+      - DROPDOCK_DATA_DIR=/app/data
+      - DROPDOCK_SERVER_NAME=My DropDock
+      # 根目录白名单（格式 id=显示名称=容器内路径，逗号分隔；支持多个挂载盘）
+      - DROPDOCK_ROOTS=uploads=默认存储=/data/uploads
+      # 可选：首次启动管理员初始密码（留空则自动生成高强度随机密码并打印在 docker logs）
+      # - DROPDOCK_ADMIN_PASSWORD=ChangeMe123!
+      # 可选：反代信任网段（使用 Nginx/Lucky/Cloudflare Tunnel 时填写以获取真实访客 IP）
+      # - DROPDOCK_TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12,192.168.0.0/16
+    volumes:
+      - ./data:/app/data
+      # 将宿主机目录（VPS 数据盘或 iStoreOS /mnt/sata1）挂载到上方 DROPDOCK_ROOTS 对应路径
+      - ./uploads:/data/uploads

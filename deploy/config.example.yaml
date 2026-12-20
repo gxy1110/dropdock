@@ -1,0 +1,44 @@
+# DropDock 服务端配置文件示例（适用于二进制 + PM2 部署）
+# 环境变量 DROPDOCK_* 可覆盖对应字段
+
+# 监听地址（公网推荐经 Nginx / Lucky / Caddy / Cloudflare Tunnel 反代提供 HTTPS）
+listen: ":8080"
+
+# SQLite 数据库及服务端元数据目录
+data_dir: "./data"
+
+# 节点展示名称（可在 Web 设置页热修改）
+server_name: "Home iStoreOS"
+
+# 允许访问的宿主机根目录白名单（出于公网安全考虑，仅允许在此配置，Web 端只读不可越权修改）
+roots:
+  - id: "sata1"
+    name: "主数据盘"
+    path: "/mnt/sata1/uploads"
+  # - id: "media"
+  #   name: "影音库"
+  #   path: "/mnt/sata2/media"
+
+# 首次启动管理员初始密码（留空则首次启动自动生成随机密码并打印在日志中；初始化后可在 Web 设置页修改）
+admin_password: ""
+
+# JWT 签名密钥（留空则首次启动自动生成并持久化在 SQLite）
+jwt_secret: ""
+
+# 单个分片允许的最大体积（MB，范围 4-128，默认 64）
+max_chunk_size_mb: 64
+
+# 同一 IP 每分钟允许的登录/提取码尝试次数（防暴力破解）
+rate_limit_per_min: 20
+
+# 受信任的反向代理 IP/CIDR（启用后将解析 CF-Connecting-IP / X-Forwarded-For）
+trusted_proxies:
+  - "127.0.0.1"
+  - "::1"
+  - "192.168.0.0/16"
+  - "10.0.0.0/8"
+
+# 可选：若不走反代而直接由 DropDock 提供 HTTPS，填入证书路径
+tls:
+  cert_file: ""
+  key_file: ""

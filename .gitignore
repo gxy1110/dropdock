@@ -1,0 +1,38 @@
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Go Server
+server/bin/
+server/data/
+server/internal/webembed/dist/*
+!server/internal/webembed/dist/.gitkeep
+*.exe
+*.out
+*.test
+
+# Web / Node
+web/node_modules/
+web/dist/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Desktop (Tauri)
+desktop/target/
+desktop/src-tauri/target/
+
+# Android
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+*.apk
+*.aab
+
+# Local deployment runtime data
+deploy/data/
+deploy/config.yaml
