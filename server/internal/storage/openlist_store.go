@@ -123,8 +123,9 @@ func (d *DB) SaveOpenListProfile(p *model.OpenListProfile, updatePassword, updat
 }
 
 func (d *DB) UpdateOpenListProfileStatus(id, status, lastErr string) error {
-	_, err := d.SQL.Exec(`UPDATE openlist_profiles SET last_status=?, last_error=?, updated_at=? WHERE id=?`,
-		status, lastErr, time.Now().UTC(), id)
+	// Intentionally keep updated_at unchanged so status updates do not invalidate cached JWT clients.
+	_, err := d.SQL.Exec(`UPDATE openlist_profiles SET last_status=?, last_error=? WHERE id=?`,
+		status, lastErr, id)
 	return err
 }
 
