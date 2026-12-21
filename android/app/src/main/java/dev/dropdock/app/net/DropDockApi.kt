@@ -2,12 +2,19 @@ package dev.dropdock.app.net
 
 import dev.dropdock.app.data.AppPreferences
 import dev.dropdock.app.model.ConflictPolicy
+import dev.dropdock.app.model.DownloadProbeResult
+import dev.dropdock.app.model.DownloadTaskItem
 import dev.dropdock.app.model.FileEntry
+import dev.dropdock.app.model.OpenListJobItem
+import dev.dropdock.app.model.OpenListPathMappingItem
+import dev.dropdock.app.model.OpenListProfileItem
+import dev.dropdock.app.model.OpenListRemoteEntryItem
 import dev.dropdock.app.model.PingInfo
 import dev.dropdock.app.model.ProbeResult
 import dev.dropdock.app.model.ServerNode
 import dev.dropdock.app.model.ShareLinkItem
 import dev.dropdock.app.model.StorageRoot
+import dev.dropdock.app.model.StreamVariantItem
 import dev.dropdock.app.model.TrashItem
 import java.io.IOException
 import java.io.OutputStream
@@ -433,4 +440,331 @@ class DropDockApi {
             executeJson(authBuilder(baseUrl, "/api/uploads/${enc(uploadId)}", token).delete().build())
         }
     }
+
+    // ---------- Offline Downloads API ----------
+
+    suspend fun probeDownload(baseUrl: String, token: String, rawUrl: String): DownloadProbeResult =
+        withContext(Dispatchers.IO) {
+            val trimmed = rawUrl.trim()
+            val reqObj = if (trimmed.startsWith("curl ", ignoreCase = true)) {
+                val parsed = executeJson(
+                    authBuilder(baseUrl, "/api/downloads/parse-curl", token)
+                        .post(JSONObject().put("command", trimmed).toString().toRequestBody(jsonMediaType))
+                        .build(),
+                )
+                JSONObject().apply {
+                    put("url", parsed.optString("url"))
+                    parsed.optJSONObject("headers")?.let { put("headers", it) }
+                    if (parsed.optString("proxy_url").isNotEmpty()) put("proxy_url", parsed.optString("proxy_url"))
+                    put("insecure_tls", parsed.optBoolean("insecure_tls"))
+                }
+            } else {
+                JSONObject().put("url", trimmed)
+            }
+            val obj = executeJson(
+                authBuilder(baseUrl, "/api/downloads/probe", token)
+                    .post(reqObj.toString().toRequestBody(jsonMediaType))
+                    .build(),
+            )
+            val varArr = obj.optJSONArray("variants") ?: JSONArray()
+            val variants = (0 until varArr.length()).map { i ->
+                val v = varArr.getJSONObject(i)
+                StreamVariantItem(
+                    id = v.optString("id"),
+                    label = v.optString("label"),
+                    url = v.optString("url"),
+                    fileSize = v.optLong("file_size"),
+                )
+            }
+            DownloadProbeResult(
+                url = obj.optString("url"),
+                finalUrl = obj.optString("final_url"),
+                engine = obj.optString("engine", "auto"),
+                kind = obj.optString("kind"),
+                filename = obj.optString("filename"),
+                mimeType = obj.optString("mime_type"),
+                detectionSource = obj.optString("detection_source"),
+                totalSize = obj.optLong("total_size"),
+                extensionFixed = obj.optBoolean("extension_fixed"),
+                encrypted = obj.optBoolean("encrypted"),
+                variants = variants,
+            )
+        }
+
+    suspend fun listDownloads(baseUrl: String, token: String): List<DownloadTaskItem> =
+        withContext(Dispatchers.IO) {
+            val obj = executeJson(authBuilder(baseUrl, "/api/downloads", token).get().build())
+            val arr = obj.optJSONArray("tasks") ?: JSONArray()
+            (0 until arr.length()).map { i -> parseDownloadTask(arr.getJSONObject(i)) }
+        }
+
+    suspend fun createDownload(
+        baseUrl: String,
+        token: String,
+        url: String,
+        rootId: String,
+        filename: String = "",
+        saveSubdir: String = "",
+        engine: String = "auto",
+        selectedVariant: String = "",
+        autoCloudMode: String = "default",
+        cloudProfileId: String = "",
+        cloudTargetDir: String = "",
+    ): DownloadTaskItem = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("url", url.trim())
+            if (rootId.isNotEmpty()) put("root_id", rootId)
+            if (filename.isNotBlank()) put("filename", filename.trim())
+            if (saveSubdir.isNotBlank()) put("save_subdir", saveSubdir.trim())
+            if (engine.isNotEmpty()) put("engine", engine)
+            if (selectedVariant.isNotBlank()) {
+                if (engine == "ytdlp") put("ytdlp_format", selectedVariant)
+                else put("selected_variant", selectedVariant)
+            }
+            put("auto_cloud_mode", autoCloudMode)
+            if (autoCloudMode == "enabled") {
+                if (cloudProfileId.isNotEmpty()) put("cloud_profile_id", cloudProfileId)
+                if (cloudTargetDir.isNotBlank()) put("cloud_target_dir", cloudTargetDir.trim())
+            }
+        }
+        val obj = executeJson(
+            authBuilder(baseUrl, "/api/downloads", token)
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build(),
+        )
+        parseDownloadTask(obj)
+    }
+
+    suspend fun pauseDownload(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/downloads/${enc(id)}/pause", token).post("{}".toRequestBody(jsonMediaType)).build())
+    }
+
+    suspend fun resumeDownload(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/downloads/${enc(id)}/resume", token).post("{}".toRequestBody(jsonMediaType)).build())
+    }
+
+    suspend fun retryDownload(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/downloads/${enc(id)}/retry", token).post("{}".toRequestBody(jsonMediaType)).build())
+    }
+
+    suspend fun deleteDownload(baseUrl: String, token: String, id: String, deleteFile: Boolean = false) =
+        withContext(Dispatchers.IO) {
+            executeJson(
+                authBuilder(baseUrl, "/api/downloads/${enc(id)}?delete_file=${if (deleteFile) 1 else 0}", token)
+                    .delete()
+                    .build(),
+            )
+        }
+
+    private fun parseDownloadTask(o: JSONObject): DownloadTaskItem = DownloadTaskItem(
+        id = o.getString("id"),
+        url = o.optString("url"),
+        engine = o.optString("engine", "http"),
+        status = o.optString("status", "queued"),
+        rootId = o.optString("root_id"),
+        filename = o.optString("filename"),
+        relativePath = o.optString("relative_path"),
+        totalSize = o.optLong("total_size"),
+        downloadedSize = o.optLong("downloaded_size"),
+        speed = o.optLong("speed"),
+        eta = o.optLong("eta"),
+        progress = o.optDouble("progress", 0.0),
+        totalSegments = o.optInt("total_segments"),
+        completedSegments = o.optInt("completed_segments"),
+        cleanedSegments = o.optInt("cleaned_segments"),
+        errorMessage = o.optString("error_message"),
+    )
+
+    // ---------- OpenList Multi-Instance & Cloud Transfer API ----------
+
+    suspend fun listOpenListProfiles(baseUrl: String, token: String): List<OpenListProfileItem> =
+        withContext(Dispatchers.IO) {
+            val obj = executeJson(authBuilder(baseUrl, "/api/openlist/profiles", token).get().build())
+            val arr = obj.optJSONArray("profiles") ?: JSONArray()
+            (0 until arr.length()).map { i -> parseOpenListProfile(arr.getJSONObject(i)) }
+        }
+
+    suspend fun saveOpenListProfile(
+        baseUrl: String,
+        token: String,
+        existingId: String?,
+        name: String,
+        olBaseUrl: String,
+        authMode: String,
+        username: String,
+        password: String,
+        staticToken: String,
+        defaultTargetDir: String,
+        defaultTransferMode: String,
+        defaultConflictPolicy: String,
+        defaultLocalAction: String,
+        pathMappings: List<OpenListPathMappingItem>,
+    ): OpenListProfileItem = withContext(Dispatchers.IO) {
+        val mappingsArr = JSONArray().apply {
+            pathMappings.forEach { m ->
+                put(JSONObject().put("root_id", m.rootId).put("openlist_mount_path", m.openListMountPath))
+            }
+        }
+        val body = JSONObject().apply {
+            put("name", name.trim())
+            put("base_url", olBaseUrl.trim())
+            put("auth_mode", authMode)
+            put("username", username.trim())
+            if (password.isNotEmpty()) put("password", password)
+            if (staticToken.isNotEmpty()) put("static_token", staticToken)
+            put("default_target_dir", defaultTargetDir.ifBlank { "/" })
+            put("default_transfer_mode", defaultTransferMode)
+            put("default_conflict_policy", defaultConflictPolicy)
+            put("default_local_action", defaultLocalAction)
+            put("path_mappings", mappingsArr)
+            put("enabled", true)
+        }
+        val req = if (existingId.isNullOrEmpty()) {
+            authBuilder(baseUrl, "/api/openlist/profiles", token)
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+        } else {
+            authBuilder(baseUrl, "/api/openlist/profiles/${enc(existingId)}", token)
+                .patch(body.toString().toRequestBody(jsonMediaType))
+                .build()
+        }
+        parseOpenListProfile(executeJson(req))
+    }
+
+    suspend fun deleteOpenListProfile(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/openlist/profiles/${enc(id)}", token).delete().build())
+    }
+
+    suspend fun testOpenListProfile(baseUrl: String, token: String, id: String): String =
+        withContext(Dispatchers.IO) {
+            val obj = executeJson(
+                authBuilder(baseUrl, "/api/openlist/profiles/${enc(id)}/test", token)
+                    .post("{}".toRequestBody(jsonMediaType))
+                    .build(),
+            )
+            obj.optString("message", "连接成功")
+        }
+
+    suspend fun browseOpenListRemote(
+        baseUrl: String,
+        token: String,
+        profileId: String,
+        remotePath: String,
+        refresh: Boolean = false,
+    ): List<OpenListRemoteEntryItem> = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("path", remotePath).put("refresh", refresh)
+        val obj = executeJson(
+            authBuilder(baseUrl, "/api/openlist/profiles/${enc(profileId)}/browse", token)
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build(),
+        )
+        val arr = obj.optJSONArray("entries") ?: JSONArray()
+        (0 until arr.length()).map { i ->
+            val e = arr.getJSONObject(i)
+            OpenListRemoteEntryItem(
+                name = e.optString("name"),
+                size = e.optLong("size"),
+                isDir = e.optBoolean("is_dir"),
+            )
+        }
+    }
+
+    suspend fun listOpenListJobs(baseUrl: String, token: String): List<OpenListJobItem> =
+        withContext(Dispatchers.IO) {
+            val obj = executeJson(authBuilder(baseUrl, "/api/openlist/jobs?limit=150", token).get().build())
+            val arr = obj.optJSONArray("jobs") ?: JSONArray()
+            (0 until arr.length()).map { i -> parseOpenListJob(arr.getJSONObject(i)) }
+        }
+
+    suspend fun createOpenListJobs(
+        baseUrl: String,
+        token: String,
+        profileId: String,
+        rootId: String,
+        paths: List<String>,
+        remoteDir: String,
+        transferMode: String = "auto",
+        conflictPolicy: String = "skip",
+        localAction: String = "keep",
+    ): Int = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("profile_id", profileId)
+            put("root_id", rootId)
+            put("paths", JSONArray(paths))
+            put("remote_dir", remoteDir.ifBlank { "/" })
+            put("transfer_mode", transferMode)
+            put("conflict_policy", conflictPolicy)
+            put("local_action", localAction)
+        }
+        val obj = executeJson(
+            authBuilder(baseUrl, "/api/openlist/jobs", token)
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build(),
+        )
+        obj.optInt("count", 1)
+    }
+
+    suspend fun retryOpenListJob(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/openlist/jobs/${enc(id)}/retry", token).post("{}".toRequestBody(jsonMediaType)).build())
+    }
+
+    suspend fun cancelOpenListJob(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/openlist/jobs/${enc(id)}/cancel", token).post("{}".toRequestBody(jsonMediaType)).build())
+    }
+
+    suspend fun deleteOpenListJob(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/openlist/jobs/${enc(id)}", token).delete().build())
+    }
+
+    suspend fun clearOpenListJobs(baseUrl: String, token: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/openlist/jobs/clear", token).post("{}".toRequestBody(jsonMediaType)).build())
+    }
+
+    private fun parseOpenListProfile(o: JSONObject): OpenListProfileItem {
+        val mArr = o.optJSONArray("path_mappings") ?: JSONArray()
+        val mappings = (0 until mArr.length()).map { i ->
+            val m = mArr.getJSONObject(i)
+            OpenListPathMappingItem(
+                rootId = m.optString("root_id"),
+                openListMountPath = m.optString("openlist_mount_path"),
+            )
+        }
+        return OpenListProfileItem(
+            id = o.getString("id"),
+            name = o.optString("name"),
+            baseUrl = o.optString("base_url"),
+            authMode = o.optString("auth_mode", "password"),
+            username = o.optString("username"),
+            hasPassword = o.optBoolean("has_password"),
+            hasStaticToken = o.optBoolean("has_static_token"),
+            useHashLogin = o.optBoolean("use_hash_login"),
+            defaultTargetDir = o.optString("default_target_dir", "/"),
+            defaultTransferMode = o.optString("default_transfer_mode", "auto"),
+            defaultConflictPolicy = o.optString("default_conflict_policy", "skip"),
+            defaultLocalAction = o.optString("default_local_action", "keep"),
+            pathMappings = mappings,
+            enabled = o.optBoolean("enabled", true),
+            lastStatus = o.optString("last_status", "untested"),
+            lastError = o.optString("last_error"),
+        )
+    }
+
+    private fun parseOpenListJob(o: JSONObject): OpenListJobItem = OpenListJobItem(
+        id = o.getString("id"),
+        profileId = o.optString("profile_id"),
+        profileName = o.optString("profile_name"),
+        sourceType = o.optString("source_type", "manual"),
+        rootId = o.optString("root_id"),
+        localRelPath = o.optString("local_rel_path"),
+        fileSize = o.optLong("file_size"),
+        remoteDir = o.optString("remote_dir"),
+        remoteName = o.optString("remote_name"),
+        transferMode = o.optString("transfer_mode", "auto"),
+        status = o.optString("status", "queued"),
+        skipReason = o.optString("skip_reason"),
+        progress = o.optDouble("progress", 0.0),
+        speed = o.optLong("speed"),
+        statusMessage = o.optString("status_message"),
+        errorMessage = o.optString("error_message"),
+    )
 }

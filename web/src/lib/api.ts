@@ -3,6 +3,7 @@ export interface PingResponse {
   server_name: string;
   version: string;
   protocol: number;
+  features?: string[];
   default_wan_chunk_mb: number;
   default_lan_chunk_mb: number;
   max_chunk_size_mb: number;
@@ -119,6 +120,261 @@ export interface SettingsResponse {
   version: string;
 }
 
+// ---------- Offline Downloads (Merged StreamDock Engine) ----------
+
+export type DownloadEngine = 'auto' | 'http' | 'hls' | 'dash' | 'ytdlp';
+export type DownloadStatus =
+  | 'queued'
+  | 'probing'
+  | 'downloading'
+  | 'merging'
+  | 'paused'
+  | 'completed'
+  | 'failed'
+  | 'canceled';
+
+export interface StreamVariant {
+  id: string;
+  label: string;
+  url?: string;
+  resolution?: string;
+  bandwidth?: number;
+  codecs?: string;
+  ext?: string;
+  file_size?: number;
+  audio_group?: string;
+  is_audio?: boolean;
+}
+
+export interface MediaCandidate {
+  url: string;
+  type: string;
+  label: string;
+  ext?: string;
+  source_tag?: string;
+}
+
+export interface ProbeResult {
+  url: string;
+  final_url: string;
+  engine: DownloadEngine;
+  kind: string;
+  filename: string;
+  original_filename?: string;
+  suggested_ext?: string;
+  extension_fixed?: boolean;
+  mime_type: string;
+  detection_source: string;
+  category: string;
+  total_size: number;
+  supports_range: boolean;
+  duration?: number;
+  title?: string;
+  thumbnail?: string;
+  encrypted?: boolean;
+  segment_count?: number;
+  is_live?: boolean;
+  variants?: StreamVariant[];
+  audio_tracks?: StreamVariant[];
+  media_candidates?: MediaCandidate[];
+  warnings?: string[];
+}
+
+export interface ParsedCurl {
+  url: string;
+  headers: Record<string, string>;
+  proxy_url?: string;
+  insecure_tls?: boolean;
+}
+
+export interface DownloadTask {
+  id: string;
+  url: string;
+  final_url: string;
+  engine: DownloadEngine;
+  status: DownloadStatus;
+  root_id: string;
+  filename: string;
+  save_dir: string;
+  output_path: string;
+  relative_path: string;
+  category: string;
+  mime_type: string;
+  detected_ext: string;
+  detection_source: string;
+  total_size: number;
+  downloaded_size: number;
+  speed: number;
+  eta: number;
+  progress: number;
+  supports_range: boolean;
+  threads: number;
+  speed_limit: number;
+  headers?: Record<string, string>;
+  proxy_url?: string;
+  insecure_tls?: boolean;
+  output_format?: string;
+  total_segments?: number;
+  completed_segments?: number;
+  failed_segments?: number;
+  cleaned_segments?: number;
+  auto_cloud_mode?: string;
+  cloud_profile_id?: string;
+  cloud_target_dir?: string;
+  error_message?: string;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+}
+
+export interface ToolStatus {
+  name: string;
+  available: boolean;
+  path: string;
+  version: string;
+}
+
+// ---------- OpenList Multi-Instance & Cloud Transfers ----------
+
+export interface OpenListPathMapping {
+  root_id: string;
+  openlist_mount_path: string;
+}
+
+export interface OpenListTargetPreset {
+  name: string;
+  path: string;
+}
+
+export interface OpenListProfile {
+  id: string;
+  name: string;
+  base_url: string;
+  auth_mode: 'password' | 'static_token';
+  username: string;
+  password?: string;
+  static_token?: string;
+  has_password: boolean;
+  has_static_token: boolean;
+  use_hash_login: boolean;
+  default_target_dir: string;
+  default_transfer_mode: 'auto' | 'copy' | 'put';
+  default_conflict_policy: 'skip' | 'overwrite' | 'rename';
+  default_local_action: 'keep' | 'trash' | 'delete';
+  path_mappings: OpenListPathMapping[];
+  target_presets: OpenListTargetPreset[];
+  enabled: boolean;
+  last_status: 'untested' | 'ok' | 'auth_error' | 'error';
+  last_error?: string;
+  updated_at: string;
+}
+
+export type OpenListJobStatus =
+  | 'queued'
+  | 'checking'
+  | 'uploading'
+  | 'polling'
+  | 'completed'
+  | 'skipped'
+  | 'failed'
+  | 'canceled';
+
+export interface OpenListJob {
+  id: string;
+  profile_id: string;
+  profile_name?: string;
+  source_type: 'upload' | 'download' | 'manual';
+  source_ref_id?: string;
+  root_id: string;
+  local_rel_path: string;
+  is_dir: boolean;
+  file_size: number;
+  remote_dir: string;
+  remote_name: string;
+  transfer_mode: 'auto' | 'copy' | 'put';
+  conflict_policy: 'skip' | 'overwrite' | 'rename';
+  local_action: 'keep' | 'trash' | 'delete';
+  status: OpenListJobStatus;
+  skip_reason?: string;
+  remote_task_id?: string;
+  progress: number;
+  bytes_sent: number;
+  speed: number;
+  status_message?: string;
+  error_message?: string;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+}
+
+export interface OpenListRemoteEntry {
+  name: string;
+  size: number;
+  is_dir: boolean;
+  modified: string;
+  sign?: string;
+  hash_info?: Record<string, string>;
+}
+
+// ---------- Advanced Settings / Cookies / API Keys ----------
+
+export interface AdvancedSettings {
+  default_download_root: string;
+  max_concurrent_tasks: number;
+  default_threads: number;
+  global_speed_limit: number;
+  proxy_url: string;
+  default_user_agent: string;
+  smart_categorize: boolean;
+  duplicate_policy: 'rename' | 'overwrite' | 'skip';
+  default_stream_format: 'mp4' | 'mkv' | 'ts';
+  allow_skip_bad_segs: boolean;
+  max_bad_seg_ratio: number;
+  max_retries: number;
+  min_free_space_mb: number;
+
+  notify_on_complete: boolean;
+  notify_on_fail: boolean;
+  notify_on_cloud_complete: boolean;
+  notify_on_cloud_fail: boolean;
+  webhook_url: string;
+  bark_url: string;
+  telegram_bot_token: string;
+  telegram_has_token: boolean;
+  telegram_chat_id: string;
+
+  openlist_max_concurrent: number;
+  auto_cloud_upload: boolean;
+  auto_cloud_upload_profile_id: string;
+  auto_cloud_upload_dir: string;
+  auto_cloud_upload_keep_subdir: boolean;
+  auto_cloud_upload_local_action: 'keep' | 'trash' | 'delete';
+  auto_cloud_upload_conflict: 'skip' | 'overwrite' | 'rename';
+
+  auto_cloud_download: boolean;
+  auto_cloud_download_profile_id: string;
+  auto_cloud_download_dir: string;
+  auto_cloud_download_keep_subdir: boolean;
+  auto_cloud_download_local_action: 'keep' | 'trash' | 'delete';
+  auto_cloud_download_conflict: 'skip' | 'overwrite' | 'rename';
+}
+
+export interface APIKeyItem {
+  id: string;
+  name: string;
+  prefix: string;
+  created_at: string;
+  last_used_at?: string;
+}
+
+export interface SiteCookieItem {
+  id: string;
+  name: string;
+  domain: string;
+  line_count: number;
+  updated_at: string;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -166,6 +422,13 @@ export function setAdminToken(token: string) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+export function getWebSocketUrl(): string {
+  const token = getAdminToken();
+  const base = runtimeBaseUrl || window.location.origin;
+  const wsBase = base.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+  return `${wsBase}/api/ws?token=${encodeURIComponent(token)}`;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit & { token?: string; baseUrl?: string } = {},
@@ -175,7 +438,13 @@ export async function apiFetch<T>(
   const authToken = token !== undefined ? token : getAdminToken();
   const h = new Headers(headers);
   if (authToken) h.set('Authorization', `Bearer ${authToken}`);
-  if (rest.body && !(rest.body instanceof ArrayBuffer) && !(rest.body instanceof Uint8Array) && !(rest.body instanceof Blob) && !h.has('Content-Type')) {
+  if (
+    rest.body &&
+    !(rest.body instanceof ArrayBuffer) &&
+    !(rest.body instanceof Uint8Array) &&
+    !(rest.body instanceof Blob) &&
+    !h.has('Content-Type')
+  ) {
     h.set('Content-Type', 'application/json');
   }
 
@@ -280,6 +549,128 @@ export const api = {
   getSettings: () => apiFetch<SettingsResponse>('/api/settings'),
   updateSettings: (patch: Partial<RuntimeSettings>) =>
     apiFetch<{ runtime: RuntimeSettings }>('/api/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  // Offline downloads
+  probeDownload: (payload: {
+    url: string;
+    headers?: Record<string, string>;
+    proxy_url?: string;
+    insecure_tls?: boolean;
+    force_engine?: DownloadEngine;
+  }) => apiFetch<ProbeResult>('/api/downloads/probe', { method: 'POST', body: JSON.stringify(payload) }),
+  parseCurl: (command: string) =>
+    apiFetch<ParsedCurl>('/api/downloads/parse-curl', { method: 'POST', body: JSON.stringify({ command }) }),
+  listDownloads: (status = 'all') =>
+    apiFetch<{ tasks: DownloadTask[] }>(`/api/downloads?status=${encodeURIComponent(status)}`),
+  createDownload: (payload: {
+    url: string;
+    engine?: DownloadEngine;
+    root_id?: string;
+    filename?: string;
+    save_subdir?: string;
+    use_smart_category?: boolean;
+    threads?: number;
+    speed_limit?: number;
+    headers?: Record<string, string>;
+    proxy_url?: string;
+    insecure_tls?: boolean;
+    output_format?: string;
+    selected_variant?: string;
+    selected_audio?: string;
+    ytdlp_format?: string;
+    allow_skip_bad_segs?: boolean;
+    auto_cloud_mode?: 'default' | 'enabled' | 'disabled';
+    cloud_profile_id?: string;
+    cloud_target_dir?: string;
+  }) => apiFetch<DownloadTask>('/api/downloads', { method: 'POST', body: JSON.stringify(payload) }),
+  batchCreateDownloads: (payload: {
+    urls: string[];
+    root_id?: string;
+    save_subdir?: string;
+    use_smart_category?: boolean;
+    threads?: number;
+    output_format?: string;
+    auto_cloud_mode?: 'default' | 'enabled' | 'disabled';
+    cloud_profile_id?: string;
+    cloud_target_dir?: string;
+  }) =>
+    apiFetch<{ created: DownloadTask[]; failed: string[] }>('/api/downloads/batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  pauseDownload: (id: string) =>
+    apiFetch<DownloadTask>(`/api/downloads/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
+  resumeDownload: (id: string) =>
+    apiFetch<DownloadTask>(`/api/downloads/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
+  retryDownload: (id: string) =>
+    apiFetch<DownloadTask>(`/api/downloads/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  deleteDownload: (id: string, deleteFile = false) =>
+    apiFetch(`/api/downloads/${encodeURIComponent(id)}?delete_file=${deleteFile ? '1' : '0'}`, { method: 'DELETE' }),
+  downloadToolsStatus: () => apiFetch<{ tools: ToolStatus[] }>('/api/downloads/tools'),
+  updateYtdlp: () => apiFetch<{ version: string }>('/api/downloads/tools/update-ytdlp', { method: 'POST' }),
+
+  // OpenList multi-instance & cloud transfer
+  listOpenListProfiles: () => apiFetch<{ profiles: OpenListProfile[] }>('/api/openlist/profiles'),
+  createOpenListProfile: (payload: Partial<OpenListProfile>) =>
+    apiFetch<OpenListProfile>('/api/openlist/profiles', { method: 'POST', body: JSON.stringify(payload) }),
+  updateOpenListProfile: (id: string, payload: Partial<OpenListProfile>) =>
+    apiFetch<OpenListProfile>(`/api/openlist/profiles/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteOpenListProfile: (id: string) =>
+    apiFetch(`/api/openlist/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  testOpenListProfile: (id: string) =>
+    apiFetch<{ ok: boolean; message: string }>(`/api/openlist/profiles/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    }),
+  browseOpenListRemote: (id: string, path: string, refresh = false) =>
+    apiFetch<{ path: string; entries: OpenListRemoteEntry[] }>(
+      `/api/openlist/profiles/${encodeURIComponent(id)}/browse`,
+      { method: 'POST', body: JSON.stringify({ path, refresh }) },
+    ),
+  listOpenListJobs: (status = 'all', limit = 200) =>
+    apiFetch<{ jobs: OpenListJob[] }>(`/api/openlist/jobs?status=${encodeURIComponent(status)}&limit=${limit}`),
+  createOpenListJobs: (payload: {
+    profile_id: string;
+    root_id: string;
+    paths: string[];
+    remote_dir: string;
+    preserve_subdir?: boolean;
+    transfer_mode?: 'auto' | 'copy' | 'put';
+    conflict_policy?: 'skip' | 'overwrite' | 'rename';
+    local_action?: 'keep' | 'trash' | 'delete';
+  }) =>
+    apiFetch<{ jobs: OpenListJob[]; count: number }>('/api/openlist/jobs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  retryOpenListJob: (id: string) =>
+    apiFetch<OpenListJob>(`/api/openlist/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  cancelOpenListJob: (id: string) =>
+    apiFetch(`/api/openlist/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  deleteOpenListJob: (id: string) => apiFetch(`/api/openlist/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  clearOpenListJobs: () => apiFetch<{ cleared: number }>('/api/openlist/jobs/clear', { method: 'POST' }),
+
+  // Advanced settings, Notify, API Keys, Cookies
+  getAdvancedSettings: () => apiFetch<{ settings: AdvancedSettings }>('/api/settings/advanced'),
+  updateAdvancedSettings: (settings: AdvancedSettings) =>
+    apiFetch<{ settings: AdvancedSettings }>('/api/settings/advanced', {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
+    }),
+  testNotify: () => apiFetch<{ ok: boolean }>('/api/settings/notify/test', { method: 'POST' }),
+  listAPIKeys: () => apiFetch<{ keys: APIKeyItem[] }>('/api/apikeys'),
+  createAPIKey: (name: string) =>
+    apiFetch<{ id: string; name: string; prefix: string; api_key: string }>('/api/apikeys', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  deleteAPIKey: (id: string) => apiFetch(`/api/apikeys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  listCookies: () => apiFetch<{ cookies: SiteCookieItem[] }>('/api/cookies'),
+  saveCookie: (payload: { id?: string; name: string; domain: string; content: string }) =>
+    apiFetch<SiteCookieItem>('/api/cookies', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteCookie: (id: string) => apiFetch(`/api/cookies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Public guest link endpoints
   publicLinkInfo: (code: string) =>

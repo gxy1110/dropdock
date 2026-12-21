@@ -79,6 +79,9 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 		writeUploadError(w, err)
 		return
 	}
+	if s.openlist != nil {
+		go s.openlist.EnqueueFromUpload(res)
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 

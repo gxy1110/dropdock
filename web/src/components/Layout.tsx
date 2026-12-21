@@ -3,6 +3,7 @@ import {
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
+  CloudDownload,
   FolderOpen,
   Globe,
   HardDriveUpload,
@@ -19,7 +20,7 @@ import { formatSpeed } from '../lib/format';
 import { useTransfers } from '../store/transfers';
 import { TransferCard } from './TransferCard';
 
-export type NavTab = 'files' | 'transfers' | 'trash' | 'links' | 'settings';
+export type NavTab = 'files' | 'downloads' | 'transfers' | 'trash' | 'links' | 'settings';
 
 interface Props {
   activeTab: NavTab;
@@ -49,7 +50,8 @@ export const Layout: React.FC<Props> = ({
 
   const navItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
     { id: 'files', label: '文件', icon: FolderOpen },
-    { id: 'transfers', label: '传输', icon: ArrowUpDown, badge: activeCount },
+    { id: 'downloads', label: '离线下载', icon: CloudDownload },
+    { id: 'transfers', label: '传输/云盘', icon: ArrowUpDown, badge: activeCount },
     { id: 'links', label: '链接', icon: Link2 },
     { id: 'trash', label: '回收站', icon: Trash2 },
     { id: 'settings', label: '设置', icon: Settings },

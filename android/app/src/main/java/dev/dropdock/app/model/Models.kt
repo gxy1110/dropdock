@@ -252,3 +252,100 @@ fun decodeNodesJson(raw: String): List<ServerNode> {
         (0 until arr.length()).map { ServerNode.fromJson(arr.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 }
+
+// ---------- Offline Downloads & OpenList Cloud Transfer Models ----------
+
+data class StreamVariantItem(
+    val id: String,
+    val label: String,
+    val url: String = "",
+    val fileSize: Long = 0,
+)
+
+data class DownloadProbeResult(
+    val url: String,
+    val finalUrl: String,
+    val engine: String,
+    val kind: String,
+    val filename: String,
+    val mimeType: String,
+    val detectionSource: String,
+    val totalSize: Long,
+    val extensionFixed: Boolean = false,
+    val encrypted: Boolean = false,
+    val variants: List<StreamVariantItem> = emptyList(),
+)
+
+data class DownloadTaskItem(
+    val id: String,
+    val url: String,
+    val engine: String,
+    val status: String,
+    val rootId: String,
+    val filename: String,
+    val relativePath: String,
+    val totalSize: Long,
+    val downloadedSize: Long,
+    val speed: Long,
+    val eta: Long,
+    val progress: Double,
+    val totalSegments: Int = 0,
+    val completedSegments: Int = 0,
+    val cleanedSegments: Int = 0,
+    val errorMessage: String = "",
+) {
+    val isRunning: Boolean
+        get() = status in setOf("queued", "probing", "downloading", "merging")
+}
+
+data class OpenListPathMappingItem(
+    val rootId: String,
+    val openListMountPath: String,
+)
+
+data class OpenListProfileItem(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val authMode: String = "password",
+    val username: String = "",
+    val hasPassword: Boolean = false,
+    val hasStaticToken: Boolean = false,
+    val useHashLogin: Boolean = false,
+    val defaultTargetDir: String = "/",
+    val defaultTransferMode: String = "auto",
+    val defaultConflictPolicy: String = "skip",
+    val defaultLocalAction: String = "keep",
+    val pathMappings: List<OpenListPathMappingItem> = emptyList(),
+    val enabled: Boolean = true,
+    val lastStatus: String = "untested",
+    val lastError: String = "",
+)
+
+data class OpenListJobItem(
+    val id: String,
+    val profileId: String,
+    val profileName: String,
+    val sourceType: String,
+    val rootId: String,
+    val localRelPath: String,
+    val fileSize: Long,
+    val remoteDir: String,
+    val remoteName: String,
+    val transferMode: String,
+    val status: String,
+    val skipReason: String = "",
+    val progress: Double = 0.0,
+    val speed: Long = 0,
+    val statusMessage: String = "",
+    val errorMessage: String = "",
+) {
+    val isActive: Boolean
+        get() = status in setOf("queued", "checking", "uploading", "polling")
+}
+
+data class OpenListRemoteEntryItem(
+    val name: String,
+    val size: Long,
+    val isDir: Boolean,
+)

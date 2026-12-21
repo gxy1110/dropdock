@@ -13,9 +13,10 @@ services:
       - TZ=Asia/Shanghai
       - DROPDOCK_LISTEN=:8080
       - DROPDOCK_DATA_DIR=/app/data
+      - DROPDOCK_TEMP_DIR=/app/temp
       - DROPDOCK_SERVER_NAME=My DropDock
       # 根目录白名单（格式 id=显示名称=容器内路径，逗号分隔；支持多个挂载盘）
-      - DROPDOCK_ROOTS=uploads=默认存储=/data/uploads
+      - DROPDOCK_ROOTS=uploads=文件上传=/data/uploads,downloads=离线下载=/data/downloads
       # 可选：首次启动管理员初始密码（留空则自动生成高强度随机密码并打印在 docker logs）
       # - DROPDOCK_ADMIN_PASSWORD=ChangeMe123!
       # 可选：登录有效期（小时，默认 24）与重启容器后强制重新登录（默认 true）
@@ -25,5 +26,8 @@ services:
       # - DROPDOCK_TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12,192.168.0.0/16
     volumes:
       - ./data:/app/data
+      - ./temp:/app/temp
       # 将宿主机目录（VPS 数据盘或 iStoreOS /mnt/sata1）挂载到上方 DROPDOCK_ROOTS 对应路径
+      # 若同机 OpenList 也挂载了相同宿主机目录，在设置中配置映射即可启用 /api/fs/copy 零流量复制上传
       - ./uploads:/data/uploads
+      - ./downloads:/data/downloads

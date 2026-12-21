@@ -25,6 +25,7 @@ import androidx.compose.foundation.pager.PagerDefaults.flingBehavior
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapVert
@@ -64,7 +65,10 @@ import dev.daji.designkit.ui.dkColors
 import dev.dropdock.app.AppContainer
 import dev.dropdock.app.R
 import dev.dropdock.app.model.AppearancePrefs
+import dev.dropdock.app.model.DownloadTaskItem
 import dev.dropdock.app.model.FileEntry
+import dev.dropdock.app.model.OpenListJobItem
+import dev.dropdock.app.model.OpenListProfileItem
 import dev.dropdock.app.model.ServerNode
 import dev.dropdock.app.model.StorageRoot
 import dev.dropdock.app.model.TransferPrefs
@@ -72,6 +76,7 @@ import dev.dropdock.app.net.ApiHttpException
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -81,12 +86,14 @@ import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 
 private enum class RootTab(val labelRes: Int) {
     Transfers(R.string.nav_transfers),
+    Downloads(R.string.nav_downloads),
     Files(R.string.nav_files),
     Settings(R.string.nav_settings);
 
     val icon
         get() = when (this) {
             Transfers -> Icons.Rounded.SwapVert
+            Downloads -> Icons.Rounded.CloudDownload
             Files -> Icons.Rounded.Folder
             Settings -> Icons.Rounded.Settings
         }
@@ -95,6 +102,7 @@ private enum class RootTab(val labelRes: Int) {
 private sealed interface SecondaryRoute {
     data class ServerEditor(val node: ServerNode?) : SecondaryRoute
     data class NodeLogin(val node: ServerNode, val maxSessionHours: Int) : SecondaryRoute
+    data class OpenListManager(val node: ServerNode) : SecondaryRoute
     data class ShareLinks(val node: ServerNode) : SecondaryRoute
     data class Trash(val node: ServerNode) : SecondaryRoute
 }
@@ -104,6 +112,8 @@ fun DropDockApp(
     container: AppContainer,
     incomingSharedUris: List<Uri>,
     onConsumeSharedUris: () -> Unit,
+    incomingSharedUrl: String? = null,
+    onConsumeSharedUrl: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -129,6 +139,14 @@ fun DropDockApp(
     var filesError by remember { mutableStateOf<String?>(null) }
     var needsLogin by remember { mutableStateOf(false) }
     var maxSessionHours by remember { mutableStateOf(24) }
+
+    // Offline Downloads & OpenList State
+    var downloadTasks by remember { mutableStateOf<List<DownloadTaskItem>>(emptyList()) }
+    var downloadsLoading by remember { mutableStateOf(false) }
+    var downloadsError by remember { mutableStateOf<String?>(null) }
+    var openListProfiles by remember { mutableStateOf<List<OpenListProfileItem>>(emptyList()) }
+    var openListJobs by remember { mutableStateOf<List<OpenListJobItem>>(emptyList()) }
+    var cloudTransferTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
 
     // Generated Link Result Sheet
     var createdLinkUrl by remember { mutableStateOf<String?>(null) }
@@ -157,6 +175,33 @@ fun DropDockApp(
             } finally {
                 if (requestedTab == index) requestedTab = null
             }
+        }
+    }
+
+    fun refreshDownloadsAndCloud(silent: Boolean = false) {
+        val node = activeNode ?: return
+        if (node.activeUrl.isEmpty() || node.token.isEmpty() || needsLogin) return
+        scope.launch {
+            if (!silent) downloadsLoading = true
+            downloadsError = null
+            runCatching {
+                val dl = container.api.listDownloads(node.activeUrl, node.token)
+                val profs = container.api.listOpenListProfiles(node.activeUrl, node.token)
+                val jobs = container.api.listOpenListJobs(node.activeUrl, node.token)
+                Triple(dl, profs, jobs)
+            }.onSuccess { (dl, profs, jobs) ->
+                downloadTasks = dl
+                openListProfiles = profs
+                openListJobs = jobs
+            }.onFailure { err ->
+                if (err is ApiHttpException && err.statusCode == 401) {
+                    needsLogin = true
+                    container.prefs.updateNode(node.id) { it.copy(token = "") }
+                } else if (!silent) {
+                    downloadsError = err.message ?: "加载失败"
+                }
+            }
+            if (!silent) downloadsLoading = false
         }
     }
 
@@ -202,6 +247,7 @@ fun DropDockApp(
                 if (chosenRoot.isNotEmpty()) {
                     fileEntries = container.api.listFiles(baseUrl, node.token, chosenRoot, currentPath)
                 }
+                refreshDownloadsAndCloud(silent = true)
             } catch (e: ApiHttpException) {
                 if (e.statusCode == 401) {
                     needsLogin = true
@@ -226,6 +272,27 @@ fun DropDockApp(
     LaunchedEffect(activeRootId, currentPath, lastCompletedAt) {
         if (activeNode != null && activeRootId.isNotEmpty() && !needsLogin) {
             refreshRemote(probeFirst = false)
+        }
+    }
+
+    // Redirect shared URL straight to Downloads tab
+    LaunchedEffect(incomingSharedUrl) {
+        if (!incomingSharedUrl.isNullOrBlank()) {
+            secondary = null
+            goToTab(RootTab.Downloads.ordinal)
+        }
+    }
+
+    // Lifecycle-scoped polling when viewing Downloads / Transfers and tasks are active
+    LaunchedEffect(pagerState.currentPage, activeNode?.id, needsLogin) {
+        while (true) {
+            delay(3000)
+            val onLiveTab = pagerState.currentPage == RootTab.Downloads.ordinal ||
+                pagerState.currentPage == RootTab.Transfers.ordinal
+            val hasLiveWork = downloadTasks.any { it.isRunning } || openListJobs.any { it.isActive }
+            if (onLiveTab && activeNode != null && !needsLogin && (hasLiveWork || pagerState.currentPage == RootTab.Downloads.ordinal)) {
+                refreshDownloadsAndCloud(silent = true)
+            }
         }
     }
 
@@ -336,6 +403,16 @@ fun DropDockApp(
                             onBack = { secondary = null },
                         )
 
+                        is SecondaryRoute.OpenListManager -> OpenListManagerScreen(
+                            node = sec.node,
+                            roots = roots,
+                            api = container.api,
+                            onBack = {
+                                secondary = null
+                                refreshDownloadsAndCloud(silent = true)
+                            },
+                        )
+
                         is SecondaryRoute.ShareLinks -> ShareLinksScreen(
                             node = sec.node,
                             api = container.api,
@@ -364,6 +441,7 @@ fun DropDockApp(
                         when (RootTab.entries[page]) {
                             RootTab.Transfers -> TransfersScreen(
                                 tasks = tasks,
+                                cloudJobs = openListJobs,
                                 activeNode = activeNode,
                                 listState = listStates[page],
                                 chromeState = tabChrome[page].takeUnless { rail },
@@ -375,7 +453,87 @@ fun DropDockApp(
                                 onPauseAll = container.transferEngine::pauseAll,
                                 onResumeAll = container.transferEngine::resumeAll,
                                 onClearCompleted = container.transferEngine::clearCompleted,
+                                onRefreshCloudJobs = { refreshDownloadsAndCloud(silent = false) },
+                                onRetryCloudJob = { id ->
+                                    val n = activeNode ?: return@TransfersScreen
+                                    scope.launch {
+                                        runCatching { container.api.retryOpenListJob(n.activeUrl, n.token, id) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onCancelCloudJob = { id ->
+                                    val n = activeNode ?: return@TransfersScreen
+                                    scope.launch {
+                                        runCatching { container.api.cancelOpenListJob(n.activeUrl, n.token, id) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onDeleteCloudJob = { id ->
+                                    val n = activeNode ?: return@TransfersScreen
+                                    scope.launch {
+                                        runCatching { container.api.deleteOpenListJob(n.activeUrl, n.token, id) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onClearCloudJobs = {
+                                    val n = activeNode ?: return@TransfersScreen
+                                    scope.launch {
+                                        runCatching { container.api.clearOpenListJobs(n.activeUrl, n.token) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
                                 onAddNode = { secondary = SecondaryRoute.ServerEditor(null) },
+                            )
+
+                            RootTab.Downloads -> DownloadsScreen(
+                                activeNode = activeNode,
+                                roots = roots,
+                                openListProfiles = openListProfiles,
+                                tasks = downloadTasks,
+                                loading = downloadsLoading,
+                                error = downloadsError,
+                                needsLogin = needsLogin,
+                                prefilledUrl = incomingSharedUrl,
+                                onConsumePrefilledUrl = onConsumeSharedUrl,
+                                api = container.api,
+                                listState = listStates[page],
+                                chromeState = tabChrome[page].takeUnless { rail },
+                                onRefresh = { refreshDownloadsAndCloud(silent = false) },
+                                onOpenLogin = {
+                                    activeNode?.let { secondary = SecondaryRoute.NodeLogin(it, maxSessionHours) }
+                                },
+                                onOpenAddNode = { secondary = SecondaryRoute.ServerEditor(null) },
+                                onPause = { id ->
+                                    val n = activeNode ?: return@DownloadsScreen
+                                    scope.launch {
+                                        runCatching { container.api.pauseDownload(n.activeUrl, n.token, id) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onResume = { id ->
+                                    val n = activeNode ?: return@DownloadsScreen
+                                    scope.launch {
+                                        runCatching { container.api.resumeDownload(n.activeUrl, n.token, id) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onRetry = { id ->
+                                    val n = activeNode ?: return@DownloadsScreen
+                                    scope.launch {
+                                        runCatching { container.api.retryDownload(n.activeUrl, n.token, id) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onDelete = { id ->
+                                    val n = activeNode ?: return@DownloadsScreen
+                                    scope.launch {
+                                        runCatching { container.api.deleteDownload(n.activeUrl, n.token, id, false) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onTransferToCloud = { rid, rel ->
+                                    cloudTransferTarget = rid to listOf(rel)
+                                },
                             )
 
                             RootTab.Files -> FilesScreen(
@@ -444,6 +602,9 @@ fun DropDockApp(
                                         }
                                     }
                                 },
+                                onTransferEntryToCloud = { entry ->
+                                    cloudTransferTarget = activeRootId to listOf(entry.path)
+                                },
                                 onCreateLinkForEntry = { relPath, _, type ->
                                     val node = activeNode ?: return@FilesScreen
                                     scope.launch {
@@ -479,6 +640,7 @@ fun DropDockApp(
                                 listState = listStates[page],
                                 chromeState = tabChrome[page].takeUnless { rail },
                                 onEditNode = { secondary = SecondaryRoute.ServerEditor(it) },
+                                onOpenOpenList = { activeNode?.let { secondary = SecondaryRoute.OpenListManager(it) } },
                                 onOpenLinks = { activeNode?.let { secondary = SecondaryRoute.ShareLinks(it) } },
                                 onOpenTrash = { activeNode?.let { secondary = SecondaryRoute.Trash(it) } },
                                 onUpdateTransferPrefs = { transform ->
@@ -509,6 +671,26 @@ fun DropDockApp(
                 }
             }
         }
+
+        // OpenList Cloud Transfer BottomSheet
+        val ct = cloudTransferTarget
+        OpenListTransferSheet(
+            visible = ct != null,
+            onDismiss = { cloudTransferTarget = null },
+            node = activeNode,
+            rootId = ct?.first.orEmpty(),
+            paths = ct?.second.orEmpty(),
+            profiles = openListProfiles,
+            api = container.api,
+            onSubmitted = { count ->
+                Toast.makeText(context, "已加入 $count 项 OpenList 转存队列", Toast.LENGTH_SHORT).show()
+                refreshDownloadsAndCloud(silent = true)
+                goToTab(RootTab.Transfers.ordinal)
+            },
+            onOpenProfileManager = {
+                activeNode?.let { secondary = SecondaryRoute.OpenListManager(it) }
+            },
+        )
 
         // Generated Link Copy Sheet
         val linkUrl = createdLinkUrl

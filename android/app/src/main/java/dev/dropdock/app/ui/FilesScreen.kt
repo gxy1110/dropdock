@@ -85,6 +85,7 @@ fun FilesScreen(
     onRenameEntry: (FileEntry, String) -> Unit,
     onDeleteEntry: (FileEntry) -> Unit,
     onDownloadEntry: (FileEntry) -> Unit,
+    onTransferEntryToCloud: (FileEntry) -> Unit,
     onCreateLinkForEntry: (relPath: String, isDir: Boolean, type: String) -> Unit,
     onOpenLogin: () -> Unit,
     onOpenAddNode: () -> Unit,
@@ -389,6 +390,12 @@ fun FilesScreen(
                     onClick = { actionTarget = null; onDownloadEntry(target) },
                 )
             }
+            DkRow(
+                title = "转存到 OpenList 云盘",
+                summary = "支持本地挂载 Copy 复制上传、同文件智能跳过与跨机流式上传",
+                leadingIcon = Icons.Rounded.CloudUpload,
+                onClick = { actionTarget = null; onTransferEntryToCloud(target) },
+            )
             DkRow(
                 title = "生成分享下载链接",
                 leadingIcon = Icons.Rounded.Link,

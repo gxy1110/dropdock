@@ -47,6 +47,7 @@ import dev.daji.designkit.ui.DkTabRow
 import dev.daji.designkit.ui.DkText
 import dev.daji.designkit.ui.DkTextStyle
 import dev.daji.designkit.ui.dkColors
+import dev.dropdock.app.model.OpenListJobItem
 import dev.dropdock.app.model.ServerNode
 import dev.dropdock.app.model.TransferStatus
 import dev.dropdock.app.model.TransferTask
@@ -55,6 +56,7 @@ import dev.dropdock.app.util.Formatters
 @Composable
 fun TransfersScreen(
     tasks: List<TransferTask>,
+    cloudJobs: List<OpenListJobItem>,
     activeNode: ServerNode?,
     listState: LazyListState,
     chromeState: DkChromeState?,
@@ -66,6 +68,11 @@ fun TransfersScreen(
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
     onClearCompleted: () -> Unit,
+    onRefreshCloudJobs: () -> Unit,
+    onRetryCloudJob: (String) -> Unit,
+    onCancelCloudJob: (String) -> Unit,
+    onDeleteCloudJob: (String) -> Unit,
+    onClearCloudJobs: () -> Unit,
     onAddNode: () -> Unit,
 ) {
     val colors = dkColors()
@@ -163,9 +170,12 @@ fun TransfersScreen(
             item(key = "subtabs") {
                 Column(modifier = Modifier.padding(bottom = DkSpacing.md)) {
                     DkTabRow(
-                        tabs = listOf("进行中 (${ongoing.size})", "已完成 (${completed.size})"),
+                        tabs = listOf("上传中 (${ongoing.size})", "已完成 (${completed.size})", "云盘 (${cloudJobs.size})"),
                         selectedIndex = subTab,
-                        onSelect = { subTab = it },
+                        onSelect = {
+                            subTab = it
+                            if (it == 2) onRefreshCloudJobs()
+                        },
                     )
                     if (subTab == 1 && completed.isNotEmpty()) {
                         Row(
@@ -178,11 +188,52 @@ fun TransfersScreen(
                                 onClick = onClearCompleted,
                             )
                         }
+                    } else if (subTab == 2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = DkSpacing.sm),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            DkButton(
+                                text = "刷新",
+                                variant = DkButtonVariant.Text,
+                                onClick = onRefreshCloudJobs,
+                            )
+                            if (cloudJobs.isNotEmpty()) {
+                                DkButton(
+                                    text = "清理已完成/跳过",
+                                    variant = DkButtonVariant.Text,
+                                    onClick = onClearCloudJobs,
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            if (visibleList.isEmpty()) {
+            if (subTab == 2) {
+                if (cloudJobs.isEmpty()) {
+                    item(key = "empty_cloud") {
+                        DkCard {
+                            DkEmptyState(
+                                title = "暂无 OpenList 云盘转存记录",
+                                description = "在「文件」或「下载」页点击转存到 OpenList，即可实时查看 Copy/Put 进度与同文件跳过结果。",
+                                icon = Icons.Rounded.CloudUpload,
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(cloudJobs, key = { _, j -> "cloud:${j.id}" }) { index, job ->
+                        DkGroupItem(index = index, count = cloudJobs.size) {
+                            CloudJobRow(
+                                job = job,
+                                onRetry = { onRetryCloudJob(job.id) },
+                                onCancel = { onCancelCloudJob(job.id) },
+                                onDelete = { onDeleteCloudJob(job.id) },
+                            )
+                        }
+                    }
+                }
+            } else if (visibleList.isEmpty()) {
                 item(key = "empty") {
                     DkCard {
                         DkEmptyState(
@@ -202,16 +253,16 @@ fun TransfersScreen(
                         )
                     }
                 }
-            }
-
-            itemsIndexed(visibleList, key = { _, item -> "task:${item.localId}" }) { index, task ->
-                DkGroupItem(index = index, count = visibleList.size) {
-                    TransferTaskRow(
-                        task = task,
-                        onPause = { onPause(task.localId) },
-                        onResume = { onResume(task.localId) },
-                        onCancel = { onCancel(task.localId) },
-                    )
+            } else {
+                itemsIndexed(visibleList, key = { _, item -> "task:${item.localId}" }) { index, task ->
+                    DkGroupItem(index = index, count = visibleList.size) {
+                        TransferTaskRow(
+                            task = task,
+                            onPause = { onPause(task.localId) },
+                            onResume = { onResume(task.localId) },
+                            onCancel = { onCancel(task.localId) },
+                        )
+                    }
                 }
             }
         },
@@ -369,6 +420,95 @@ private fun TransferTaskRow(
                 color = colors.onSurfaceVariant,
                 fontFamily = FontFamily.Monospace,
             )
+        }
+    }
+}
+
+@Composable
+private fun CloudJobRow(
+    job: OpenListJobItem,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = dkColors()
+    val pct = (job.progress / 100.0).toFloat().coerceIn(0f, 1f)
+    val (stLabel, stColor) = when (job.status) {
+        "completed" -> "已转存" to colors.positive
+        "skipped" -> "同文件跳过" to colors.positive
+        "failed" -> "失败" to colors.error
+        "polling" -> "OpenList 处理中" to colors.primary
+        "uploading" -> "上传中" to colors.primary
+        "checking" -> "判重中" to colors.primary
+        else -> "排队中" to colors.onSurfaceVariant
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DkSpacing.lg, vertical = DkSpacing.md),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                DkText(
+                    text = job.remoteName,
+                    style = DkTextStyle.Subtitle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(DkSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = DkSpacing.xs),
+                ) {
+                    DkStatusTag(text = stLabel, color = stColor)
+                    DkStatusTag(
+                        text = if (job.transferMode == "copy") "COPY" else if (job.transferMode == "put") "PUT" else "AUTO",
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.width(DkSpacing.xs))
+            if (job.status == "failed" || job.status == "canceled") {
+                DkIconButton(Icons.Rounded.Refresh, "重试", onClick = onRetry, tint = colors.primary)
+            }
+            if (job.isActive) {
+                DkIconButton(Icons.Rounded.Close, "取消", onClick = onCancel, tint = colors.onSurfaceVariant)
+            } else {
+                DkIconButton(Icons.Rounded.Close, "移除记录", onClick = onDelete, tint = colors.onSurfaceVariant)
+            }
+        }
+
+        Spacer(Modifier.height(DkSpacing.sm))
+        DkProgressBar(
+            progress = if (job.status == "checking") null else pct,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(DkSpacing.xs))
+
+        val desc = when {
+            job.errorMessage.isNotEmpty() -> job.errorMessage
+            job.skipReason.isNotEmpty() -> job.skipReason
+            job.statusMessage.isNotEmpty() -> job.statusMessage
+            else -> "${job.profileName}: ${job.remoteDir}"
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            DkText(
+                text = desc,
+                style = DkTextStyle.Caption,
+                color = if (job.errorMessage.isNotEmpty()) colors.error else colors.onSurfaceVariant,
+                maxLines = 2,
+                modifier = Modifier.weight(1f),
+            )
+            if (job.fileSize > 0) {
+                Spacer(Modifier.width(DkSpacing.sm))
+                DkText(
+                    text = Formatters.bytes(job.fileSize),
+                    style = DkTextStyle.Caption,
+                    color = colors.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
         }
     }
 }

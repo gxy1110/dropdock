@@ -6,15 +6,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 type DB struct {
-	SQL *sql.DB
+	SQL       *sql.DB
+	dataDir   string
+	secretKey []byte
 }
 
 type RuntimeSettings struct {
@@ -30,6 +34,13 @@ type RuntimeSettings struct {
 }
 
 func Open(dataDir string) (*DB, error) {
+	return OpenWithKey(dataDir, "")
+}
+
+func OpenWithKey(dataDir, envSecret string) (*DB, error) {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create dataDir %q: %w", dataDir, err)
+	}
 	dbPath := filepath.Join(dataDir, "dropdock.db")
 	sqlDB, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -53,7 +64,13 @@ func Open(dataDir string) (*DB, error) {
 		}
 	}
 
-	db := &DB{SQL: sqlDB}
+	key, err := loadOrCreateSecretKey(dataDir, envSecret)
+	if err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("init secret key: %w", err)
+	}
+
+	db := &DB{SQL: sqlDB, dataDir: dataDir, secretKey: key}
 	if err := db.migrate(); err != nil {
 		_ = sqlDB.Close()
 		return nil, err
@@ -66,6 +83,10 @@ func (d *DB) Close() error {
 		return nil
 	}
 	return d.SQL.Close()
+}
+
+func (d *DB) DataDir() string {
+	return d.dataDir
 }
 
 func (d *DB) migrate() error {
@@ -89,6 +110,9 @@ CREATE TABLE IF NOT EXISTS upload_sessions (
 	status TEXT NOT NULL DEFAULT 'active',
 	source_link_id TEXT NOT NULL DEFAULT '',
 	final_rel_path TEXT NOT NULL DEFAULT '',
+	auto_cloud_mode TEXT NOT NULL DEFAULT 'default',
+	cloud_profile_id TEXT NOT NULL DEFAULT '',
+	cloud_target_dir TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL,
 	expires_at INTEGER NOT NULL
@@ -142,9 +166,145 @@ CREATE TABLE IF NOT EXISTS trash_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_trash_expires ON trash_items(expires_at);
+
+CREATE TABLE IF NOT EXISTS download_tasks (
+	id TEXT PRIMARY KEY,
+	url TEXT NOT NULL,
+	final_url TEXT NOT NULL DEFAULT '',
+	engine TEXT NOT NULL DEFAULT 'auto',
+	status TEXT NOT NULL DEFAULT 'queued',
+	root_id TEXT NOT NULL DEFAULT '',
+	filename TEXT NOT NULL DEFAULT '',
+	original_filename TEXT NOT NULL DEFAULT '',
+	save_dir TEXT NOT NULL DEFAULT '',
+	output_path TEXT NOT NULL DEFAULT '',
+	relative_path TEXT NOT NULL DEFAULT '',
+	category TEXT NOT NULL DEFAULT 'Others',
+	mime_type TEXT NOT NULL DEFAULT '',
+	detected_ext TEXT NOT NULL DEFAULT '',
+	detection_source TEXT NOT NULL DEFAULT '',
+	total_size INTEGER NOT NULL DEFAULT 0,
+	downloaded_size INTEGER NOT NULL DEFAULT 0,
+	supports_range INTEGER NOT NULL DEFAULT 0,
+	threads INTEGER NOT NULL DEFAULT 8,
+	speed_limit INTEGER NOT NULL DEFAULT 0,
+	headers_json TEXT NOT NULL DEFAULT '{}',
+	proxy_url TEXT NOT NULL DEFAULT '',
+	insecure_tls INTEGER NOT NULL DEFAULT 0,
+	output_format TEXT NOT NULL DEFAULT 'mp4',
+	selected_variant TEXT NOT NULL DEFAULT '',
+	selected_audio TEXT NOT NULL DEFAULT '',
+	ytdlp_format TEXT NOT NULL DEFAULT '',
+	allow_skip_bad_segs INTEGER NOT NULL DEFAULT 1,
+	total_segments INTEGER NOT NULL DEFAULT 0,
+	completed_segments INTEGER NOT NULL DEFAULT 0,
+	failed_segments INTEGER NOT NULL DEFAULT 0,
+	cleaned_segments INTEGER NOT NULL DEFAULT 0,
+	auto_cloud_mode TEXT NOT NULL DEFAULT 'default',
+	cloud_profile_id TEXT NOT NULL DEFAULT '',
+	cloud_target_dir TEXT NOT NULL DEFAULT '',
+	error_message TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL,
+	updated_at DATETIME NOT NULL,
+	completed_at DATETIME
+);
+
+CREATE INDEX IF NOT EXISTS idx_dl_tasks_status_created ON download_tasks(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS download_chunks (
+	task_id TEXT NOT NULL,
+	chunk_index INTEGER NOT NULL,
+	start_byte INTEGER NOT NULL,
+	end_byte INTEGER NOT NULL,
+	downloaded INTEGER NOT NULL DEFAULT 0,
+	completed INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (task_id, chunk_index),
+	FOREIGN KEY (task_id) REFERENCES download_tasks(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	prefix TEXT NOT NULL,
+	key_hash TEXT NOT NULL UNIQUE,
+	created_at DATETIME NOT NULL,
+	last_used_at DATETIME
+);
+
+CREATE TABLE IF NOT EXISTS site_cookies (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	domain TEXT NOT NULL,
+	file_path TEXT NOT NULL,
+	line_count INTEGER NOT NULL DEFAULT 0,
+	updated_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS openlist_profiles (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	base_url TEXT NOT NULL,
+	auth_mode TEXT NOT NULL DEFAULT 'password',
+	username TEXT NOT NULL DEFAULT '',
+	password_enc TEXT NOT NULL DEFAULT '',
+	static_token_enc TEXT NOT NULL DEFAULT '',
+	use_hash_login INTEGER NOT NULL DEFAULT 0,
+	default_target_dir TEXT NOT NULL DEFAULT '/',
+	default_transfer_mode TEXT NOT NULL DEFAULT 'auto',
+	default_conflict_policy TEXT NOT NULL DEFAULT 'skip',
+	default_local_action TEXT NOT NULL DEFAULT 'keep',
+	path_mappings_json TEXT NOT NULL DEFAULT '[]',
+	target_presets_json TEXT NOT NULL DEFAULT '[]',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	last_status TEXT NOT NULL DEFAULT 'untested',
+	last_error TEXT NOT NULL DEFAULT '',
+	updated_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS openlist_jobs (
+	id TEXT PRIMARY KEY,
+	profile_id TEXT NOT NULL,
+	source_type TEXT NOT NULL DEFAULT 'manual',
+	source_ref_id TEXT NOT NULL DEFAULT '',
+	root_id TEXT NOT NULL,
+	local_rel_path TEXT NOT NULL,
+	is_dir INTEGER NOT NULL DEFAULT 0,
+	file_size INTEGER NOT NULL DEFAULT 0,
+	remote_dir TEXT NOT NULL,
+	remote_name TEXT NOT NULL,
+	transfer_mode TEXT NOT NULL DEFAULT 'auto',
+	conflict_policy TEXT NOT NULL DEFAULT 'skip',
+	local_action TEXT NOT NULL DEFAULT 'keep',
+	status TEXT NOT NULL DEFAULT 'queued',
+	skip_reason TEXT NOT NULL DEFAULT '',
+	remote_task_id TEXT NOT NULL DEFAULT '',
+	progress REAL NOT NULL DEFAULT 0,
+	bytes_sent INTEGER NOT NULL DEFAULT 0,
+	status_message TEXT NOT NULL DEFAULT '',
+	error_message TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL,
+	updated_at DATETIME NOT NULL,
+	completed_at DATETIME
+);
+
+CREATE INDEX IF NOT EXISTS idx_openlist_jobs_status_created ON openlist_jobs(status, created_at DESC);
 `
 	if _, err := d.SQL.Exec(schema); err != nil {
 		return fmt.Errorf("migrate sqlite schema: %w", err)
+	}
+
+	// Backward-compatible incremental column additions for existing dropdock.db upgrades.
+	alters := []string{
+		`ALTER TABLE upload_sessions ADD COLUMN auto_cloud_mode TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE upload_sessions ADD COLUMN cloud_profile_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE upload_sessions ADD COLUMN cloud_target_dir TEXT NOT NULL DEFAULT ''`,
+	}
+	for _, stmt := range alters {
+		if _, err := d.SQL.Exec(stmt); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+				return fmt.Errorf("migrate alter %q: %w", stmt, err)
+			}
+		}
 	}
 	return nil
 }

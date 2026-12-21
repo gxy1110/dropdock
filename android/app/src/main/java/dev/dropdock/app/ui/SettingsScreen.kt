@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Storage
@@ -68,6 +69,7 @@ fun SettingsScreen(
     listState: LazyListState,
     chromeState: DkChromeState?,
     onEditNode: (ServerNode?) -> Unit,
+    onOpenOpenList: () -> Unit,
     onOpenLinks: () -> Unit,
     onOpenTrash: () -> Unit,
     onUpdateTransferPrefs: ((TransferPrefs) -> TransferPrefs) -> Unit,
@@ -85,7 +87,7 @@ fun SettingsScreen(
     ) {
         // Section 1: Server Nodes & Remote Management
         DkSection(title = "服务端节点与管理") {
-            val totalRows = nodes.size + 3
+            val totalRows = nodes.size + 4
             Column {
                 nodes.forEachIndexed { idx, node ->
                     DkGroupItem(index = idx, count = totalRows) {
@@ -124,13 +126,21 @@ fun SettingsScreen(
                 }
                 DkGroupItem(index = nodes.size + 1, count = totalRows) {
                     DkArrowRow(
+                        title = "OpenList 云盘实例管理",
+                        summary = "配置多实例令牌续签、本地挂载复制映射与连接测试",
+                        leadingIcon = Icons.Rounded.CloudUpload,
+                        onClick = onOpenOpenList,
+                    )
+                }
+                DkGroupItem(index = nodes.size + 2, count = totalRows) {
+                    DkArrowRow(
                         title = "临时收集与分享链接",
                         summary = "查看、复制或吊销当前节点的临时链接",
                         leadingIcon = Icons.Rounded.Link,
                         onClick = onOpenLinks,
                     )
                 }
-                DkGroupItem(index = nodes.size + 2, count = totalRows) {
+                DkGroupItem(index = nodes.size + 3, count = totalRows) {
                     DkArrowRow(
                         title = "同盘回收站",
                         summary = "还原误删文件或手动彻底清空",

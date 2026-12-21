@@ -23,6 +23,10 @@ export function formatEta(seconds: number): string {
   return `${h}时${remM}分`;
 }
 
+export function formatDuration(seconds: number): string {
+  return formatEta(seconds);
+}
+
 export function formatTime(unixSec: number): string {
   if (!unixSec) return '--';
   const d = new Date(unixSec * 1000);

@@ -14,23 +14,30 @@ import (
 
 	"dropdock/server/internal/auth"
 	"dropdock/server/internal/config"
+	"dropdock/server/internal/dl"
 	"dropdock/server/internal/fsops"
 	"dropdock/server/internal/links"
+	"dropdock/server/internal/notify"
+	"dropdock/server/internal/openlist"
 	"dropdock/server/internal/storage"
 	"dropdock/server/internal/upload"
 	"dropdock/server/internal/webembed"
 )
 
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 type Server struct {
-	cfg     *config.Config
-	db      *storage.DB
-	auth    *auth.Service
-	trash   *fsops.TrashService
-	uploads *upload.Manager
-	links   *links.Service
-	mux     *http.ServeMux
+	cfg       *config.Config
+	db        *storage.DB
+	auth      *auth.Service
+	trash     *fsops.TrashService
+	uploads   *upload.Manager
+	links     *links.Service
+	downloads *dl.Manager
+	openlist  *openlist.Manager
+	notifier  *notify.Notifier
+	wsHub     *WSHub
+	mux       *http.ServeMux
 }
 
 func NewServer(
@@ -40,15 +47,23 @@ func NewServer(
 	trashSvc *fsops.TrashService,
 	uploadMgr *upload.Manager,
 	linkSvc *links.Service,
+	dlMgr *dl.Manager,
+	olMgr *openlist.Manager,
+	notifier *notify.Notifier,
+	wsHub *WSHub,
 ) *Server {
 	s := &Server{
-		cfg:     cfg,
-		db:      db,
-		auth:    authSvc,
-		trash:   trashSvc,
-		uploads: uploadMgr,
-		links:   linkSvc,
-		mux:     http.NewServeMux(),
+		cfg:       cfg,
+		db:        db,
+		auth:      authSvc,
+		trash:     trashSvc,
+		uploads:   uploadMgr,
+		links:     linkSvc,
+		downloads: dlMgr,
+		openlist:  olMgr,
+		notifier:  notifier,
+		wsHub:     wsHub,
+		mux:       http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
@@ -61,6 +76,16 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) registerRoutes() {
 	// Health & LAN/WAN discovery
 	s.mux.HandleFunc("GET /api/ping", s.handlePing)
+	s.mux.HandleFunc("GET /api/health", s.handlePing)
+
+	// WebSocket live event stream
+	s.mux.HandleFunc("GET /api/ws", s.requireAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if s.wsHub != nil {
+			s.wsHub.ServeHTTP(w, r)
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "WS_UNAVAILABLE", "websocket disabled")
+		}
+	}))
 
 	// Auth
 	s.mux.HandleFunc("POST /api/auth/login", s.handleLogin)
@@ -92,14 +117,52 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/uploads/{id}/complete", s.requireAdmin(s.handleUploadComplete))
 	s.mux.HandleFunc("DELETE /api/uploads/{id}", s.requireAdmin(s.handleUploadCancel))
 
+	// Offline Downloads (StreamDock merged engine)
+	s.mux.HandleFunc("POST /api/downloads/probe", s.requireAdmin(s.handleDownloadProbe))
+	s.mux.HandleFunc("POST /api/downloads/parse-curl", s.requireAdmin(s.handleParseCurl))
+	s.mux.HandleFunc("GET /api/downloads", s.requireAdmin(s.handleListDownloads))
+	s.mux.HandleFunc("POST /api/downloads", s.requireAdmin(s.handleCreateDownload))
+	s.mux.HandleFunc("POST /api/downloads/batch", s.requireAdmin(s.handleBatchCreateDownload))
+	s.mux.HandleFunc("POST /api/downloads/{id}/pause", s.requireAdmin(s.handlePauseDownload))
+	s.mux.HandleFunc("POST /api/downloads/{id}/resume", s.requireAdmin(s.handleResumeDownload))
+	s.mux.HandleFunc("POST /api/downloads/{id}/retry", s.requireAdmin(s.handleRetryDownload))
+	s.mux.HandleFunc("DELETE /api/downloads/{id}", s.requireAdmin(s.handleDeleteDownload))
+	s.mux.HandleFunc("GET /api/downloads/tools", s.requireAdmin(s.handleDownloadToolsStatus))
+	s.mux.HandleFunc("POST /api/downloads/tools/update-ytdlp", s.requireAdmin(s.handleUpdateYTDLP))
+
+	// OpenList Multi-Instance & Cloud Transfers
+	s.mux.HandleFunc("GET /api/openlist/profiles", s.requireAdmin(s.handleListOpenListProfiles))
+	s.mux.HandleFunc("POST /api/openlist/profiles", s.requireAdmin(s.handleCreateOpenListProfile))
+	s.mux.HandleFunc("PATCH /api/openlist/profiles/{id}", s.requireAdmin(s.handleUpdateOpenListProfile))
+	s.mux.HandleFunc("DELETE /api/openlist/profiles/{id}", s.requireAdmin(s.handleDeleteOpenListProfile))
+	s.mux.HandleFunc("POST /api/openlist/profiles/{id}/test", s.requireAdmin(s.handleTestOpenListProfile))
+	s.mux.HandleFunc("POST /api/openlist/profiles/{id}/browse", s.requireAdmin(s.handleBrowseOpenListRemote))
+	s.mux.HandleFunc("GET /api/openlist/jobs", s.requireAdmin(s.handleListOpenListJobs))
+	s.mux.HandleFunc("POST /api/openlist/jobs", s.requireAdmin(s.handleCreateOpenListJobs))
+	s.mux.HandleFunc("POST /api/openlist/jobs/{id}/retry", s.requireAdmin(s.handleRetryOpenListJob))
+	s.mux.HandleFunc("POST /api/openlist/jobs/{id}/cancel", s.requireAdmin(s.handleCancelOpenListJob))
+	s.mux.HandleFunc("DELETE /api/openlist/jobs/{id}", s.requireAdmin(s.handleDeleteOpenListJob))
+	s.mux.HandleFunc("POST /api/openlist/jobs/clear", s.requireAdmin(s.handleClearOpenListJobs))
+
 	// Links (Admin)
 	s.mux.HandleFunc("GET /api/links", s.requireAdmin(s.handleListLinks))
 	s.mux.HandleFunc("POST /api/links", s.requireAdmin(s.handleCreateLink))
 	s.mux.HandleFunc("DELETE /api/links/{id}", s.requireAdmin(s.handleDeleteLink))
 
-	// Settings (Admin)
+	// Settings, Cookies, API Keys & Notifications (Admin)
 	s.mux.HandleFunc("GET /api/settings", s.requireAdmin(s.handleGetSettings))
 	s.mux.HandleFunc("PATCH /api/settings", s.requireAdmin(s.handleUpdateSettings))
+	s.mux.HandleFunc("GET /api/settings/advanced", s.requireAdmin(s.handleGetAdvancedSettings))
+	s.mux.HandleFunc("PATCH /api/settings/advanced", s.requireAdmin(s.handleUpdateAdvancedSettings))
+	s.mux.HandleFunc("POST /api/settings/notify/test", s.requireAdmin(s.handleTestNotify))
+
+	s.mux.HandleFunc("GET /api/apikeys", s.requireAdmin(s.handleListAPIKeys))
+	s.mux.HandleFunc("POST /api/apikeys", s.requireAdmin(s.handleCreateAPIKey))
+	s.mux.HandleFunc("DELETE /api/apikeys/{id}", s.requireAdmin(s.handleDeleteAPIKey))
+
+	s.mux.HandleFunc("GET /api/cookies", s.requireAdmin(s.handleListCookies))
+	s.mux.HandleFunc("POST /api/cookies", s.requireAdmin(s.handleSaveCookie))
+	s.mux.HandleFunc("DELETE /api/cookies/{id}", s.requireAdmin(s.handleDeleteCookie))
 
 	// Public Guest Links
 	s.mux.HandleFunc("GET /api/public/links/{code}", s.handlePublicLinkInfo)
@@ -130,7 +193,8 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 		"server_id":             settings.ServerID,
 		"server_name":           settings.ServerName,
 		"version":               Version,
-		"protocol":              1,
+		"protocol":              2,
+		"features":              []string{"uploads", "downloads", "openlist", "ws", "apikeys"},
 		"default_wan_chunk_mb":  settings.DefaultWANChunkMB,
 		"default_lan_chunk_mb":  settings.DefaultLANChunkMB,
 		"max_chunk_size_mb":     s.cfg.MaxChunkSizeMB,
@@ -168,7 +232,6 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// SPA client-side route fallback -> index.html
 	raw, err := fs.ReadFile(dist, "index.html")
 	if err != nil {
 		http.Error(w, "index.html missing", http.StatusInternalServerError)
@@ -188,11 +251,32 @@ const (
 
 func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Support X-API-Key header (or ?api_key=...) for automation / shortcuts / browser extensions.
+		if apiKey := strings.TrimSpace(r.Header.Get("X-API-Key")); apiKey != "" {
+			if ok, err := s.db.VerifyAPIKeyHash(hashAPIKey(apiKey)); err == nil && ok {
+				ctx := context.WithValue(r.Context(), ctxKeyClaims, &auth.Claims{Role: auth.RoleAdmin})
+				next(w, r.WithContext(ctx))
+				return
+			}
+			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid api key")
+			return
+		}
+
 		tok := s.auth.ExtractBearerToken(r)
 		if tok == "" {
 			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication token")
 			return
 		}
+		if strings.HasPrefix(tok, "ddk_") {
+			if ok, err := s.db.VerifyAPIKeyHash(hashAPIKey(tok)); err == nil && ok {
+				ctx := context.WithValue(r.Context(), ctxKeyClaims, &auth.Claims{Role: auth.RoleAdmin})
+				next(w, r.WithContext(ctx))
+				return
+			}
+			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid api key")
+			return
+		}
+
 		claims, err := s.auth.ParseToken(tok)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid or expired token")
@@ -255,7 +339,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Chunk-SHA256, Range")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Chunk-SHA256, X-API-Key, Range")
 			w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Accept-Ranges, Content-Range")
 			w.Header().Set("Access-Control-Max-Age", "86400")
 		}
@@ -295,7 +379,7 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func decodeJSON(r *http.Request, dst any) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
 	if err := dec.Decode(dst); err != nil {
 		return errors.New("invalid json body")
 	}

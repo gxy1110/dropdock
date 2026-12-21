@@ -219,6 +219,9 @@ func (s *Server) handlePublicCollectComplete(w http.ResponseWriter, r *http.Requ
 		writeUploadError(w, err)
 		return
 	}
+	if s.openlist != nil {
+		go s.openlist.EnqueueFromUpload(res)
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 

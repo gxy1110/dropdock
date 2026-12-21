@@ -1,6 +1,6 @@
 [package]
 name = "dropdock-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "DropDock Desktop Client — Resumable large-file uploader with LAN/WAN switching"
 authors = ["DropDock"]
 edition = "2021"

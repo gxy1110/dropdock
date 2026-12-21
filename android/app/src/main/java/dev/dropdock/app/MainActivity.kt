@@ -16,6 +16,7 @@ import dev.dropdock.app.ui.DropDockApp
 
 class MainActivity : ComponentActivity() {
     private val pendingSharedUris = mutableStateOf<List<Uri>>(emptyList())
+    private val pendingSharedUrl = mutableStateOf<String?>(null)
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -33,6 +34,8 @@ class MainActivity : ComponentActivity() {
                 container = container,
                 incomingSharedUris = pendingSharedUris.value,
                 onConsumeSharedUris = { pendingSharedUris.value = emptyList() },
+                incomingSharedUrl = pendingSharedUrl.value,
+                onConsumeSharedUrl = { pendingSharedUrl.value = null },
             )
         }
     }
@@ -80,6 +83,14 @@ class MainActivity : ComponentActivity() {
         }
         if (extracted.isNotEmpty()) {
             pendingSharedUris.value = extracted
+            return
+        }
+        if (intent.action == Intent.ACTION_SEND) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            val urlMatch = Regex("""https?://\S+""").find(sharedText)?.value
+            if (!urlMatch.isNullOrBlank()) {
+                pendingSharedUrl.value = urlMatch
+            }
         }
     }
 }

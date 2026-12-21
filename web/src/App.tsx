@@ -3,6 +3,7 @@ import { Layout, NavTab } from './components/Layout';
 import { NodesModal, NodesPanel } from './components/NodesModal';
 import { api, getAdminToken, setActiveNodeContext, setAdminToken, setApiBaseUrl } from './lib/api';
 import { desktopBridge, isTauriDesktop, ServerNode } from './lib/desktop';
+import { DownloadsPage } from './pages/DownloadsPage';
 import { FilesPage } from './pages/FilesPage';
 import { LinksPage } from './pages/LinksPage';
 import { LoginPage } from './pages/LoginPage';
@@ -44,6 +45,7 @@ export const App: React.FC = () => {
   const [maxSessionHours, setMaxSessionHours] = useState(24);
   const [invalidateOnRestart, setInvalidateOnRestart] = useState(true);
   const [activeTab, setActiveTab] = useState<NavTab>('files');
+  const [transfersSubTab, setTransfersSubTab] = useState<'uploads' | 'cloud'>('uploads');
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -285,8 +287,29 @@ export const App: React.FC = () => {
           setSessionNotice('');
         }}
       >
-        {activeTab === 'files' && <FilesPage key={activeNode?.id || 'web'} onOpenTransfers={() => setActiveTab('transfers')} />}
-        {activeTab === 'transfers' && <TransfersPage />}
+        {activeTab === 'files' && (
+          <FilesPage
+            key={activeNode?.id || 'web'}
+            onOpenTransfers={() => {
+              setTransfersSubTab('uploads');
+              setActiveTab('transfers');
+            }}
+            onOpenCloudTransfers={() => {
+              setTransfersSubTab('cloud');
+              setActiveTab('transfers');
+            }}
+          />
+        )}
+        {activeTab === 'downloads' && (
+          <DownloadsPage
+            key={`dl-${activeNode?.id || 'web'}`}
+            onOpenCloudTransfers={() => {
+              setTransfersSubTab('cloud');
+              setActiveTab('transfers');
+            }}
+          />
+        )}
+        {activeTab === 'transfers' && <TransfersPage initialSubTab={transfersSubTab} />}
         {activeTab === 'links' && <LinksPage />}
         {activeTab === 'trash' && <TrashPage />}
         {activeTab === 'settings' && (

@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">DropDock</string>
     <string name="nav_transfers">传输</string>
+    <string name="nav_downloads">下载</string>
     <string name="nav_files">文件</string>
     <string name="nav_settings">设置</string>
     <string name="back">返回</string>

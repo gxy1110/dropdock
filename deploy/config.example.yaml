@@ -7,17 +7,24 @@ listen: ":8080"
 # SQLite 数据库及服务端元数据目录
 data_dir: "./data"
 
+# 离线下载临时分块与切片工作区（默认 <data_dir>/temp）
+temp_dir: "./temp"
+
+# 可选：自定义宿主机 ffmpeg / yt-dlp 路径（留空则自动从 PATH 或 <data_dir>/bin 探测）
+ffmpeg_bin: ""
+ytdlp_bin: ""
+
 # 节点展示名称（可在 Web 设置页热修改）
 server_name: "Home iStoreOS"
 
 # 允许访问的宿主机根目录白名单（出于公网安全考虑，仅允许在此配置，Web 端只读不可越权修改）
 roots:
-  - id: "sata1"
-    name: "主数据盘"
+  - id: "uploads"
+    name: "文件上传"
     path: "/mnt/sata1/uploads"
-  # - id: "media"
-  #   name: "影音库"
-  #   path: "/mnt/sata2/media"
+  - id: "downloads"
+    name: "离线下载"
+    path: "/mnt/sata1/downloads"
 
 # 首次启动管理员初始密码（留空则首次启动自动生成随机密码并打印在日志中；初始化后可在 Web 设置页修改）
 admin_password: ""

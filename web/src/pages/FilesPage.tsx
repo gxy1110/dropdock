@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ChevronRight,
+  CloudUpload,
   Download,
   Edit3,
   File as FileIcon,
@@ -19,13 +20,17 @@ import {
 } from 'lucide-react';
 import { CreateLinkModal } from '../components/CreateLinkModal';
 import { Modal } from '../components/Modal';
+import { OpenListTransferModal } from '../components/OpenListTransferModal';
 import { FileEntry, StorageRoot, api } from '../lib/api';
 import { desktopBridge, isTauriDesktop } from '../lib/desktop';
 import { extractDroppedFiles, extractInputFiles } from '../lib/dnd';
 import { formatBytes, formatTime } from '../lib/format';
 import { useTransfers } from '../store/transfers';
 
-export const FilesPage: React.FC<{ onOpenTransfers: () => void }> = ({ onOpenTransfers }) => {
+export const FilesPage: React.FC<{
+  onOpenTransfers: () => void;
+  onOpenCloudTransfers?: () => void;
+}> = ({ onOpenTransfers, onOpenCloudTransfers }) => {
   const {
     enqueueFiles,
     enqueueDesktopPaths,
@@ -61,6 +66,7 @@ export const FilesPage: React.FC<{ onOpenTransfers: () => void }> = ({ onOpenTra
     isDir: boolean;
     defaultType: 'collect' | 'share';
   }>({ open: false, relPath: '', isDir: true, defaultType: 'share' });
+  const [cloudModal, setCloudModal] = useState<{ open: boolean; paths: string[] }>({ open: false, paths: [] });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -409,6 +415,14 @@ export const FilesPage: React.FC<{ onOpenTransfers: () => void }> = ({ onOpenTra
             <span>已选 {selected.size} 项</span>
             <button
               type="button"
+              onClick={() => setCloudModal({ open: true, paths: Array.from(selected) })}
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-white shadow-xs hover:bg-indigo-500"
+            >
+              <CloudUpload className="h-3.5 w-3.5" />
+              转存到 OpenList
+            </button>
+            <button
+              type="button"
               onClick={() => api.downloadZip(activeRoot, Array.from(selected))}
               className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-slate-700 shadow-xs hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-200"
             >
@@ -565,6 +579,14 @@ export const FilesPage: React.FC<{ onOpenTransfers: () => void }> = ({ onOpenTra
                         )}
                         <button
                           type="button"
+                          onClick={() => setCloudModal({ open: true, paths: [entry.path] })}
+                          title="转存到 OpenList 云盘"
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-400"
+                        >
+                          <CloudUpload className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() =>
                             setLinkModal({
                               open: true,
@@ -701,6 +723,18 @@ export const FilesPage: React.FC<{ onOpenTransfers: () => void }> = ({ onOpenTra
         relPath={linkModal.relPath}
         isDir={linkModal.isDir}
         defaultType={linkModal.defaultType}
+      />
+
+      {/* Manual OpenList Cloud Transfer Modal */}
+      <OpenListTransferModal
+        open={cloudModal.open}
+        onClose={() => setCloudModal({ open: false, paths: [] })}
+        rootId={activeRoot}
+        paths={cloudModal.paths}
+        onSubmitted={() => {
+          setSelected(new Set());
+          onOpenCloudTransfers?.();
+        }}
       />
     </div>
   );

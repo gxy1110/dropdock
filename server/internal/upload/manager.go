@@ -63,6 +63,9 @@ type InitRequest struct {
 	Fingerprint        string `json:"fingerprint"`
 	ConflictPolicy     string `json:"conflict_policy"`
 	PreferredChunkSize int64  `json:"preferred_chunk_size"`
+	AutoCloudMode      string `json:"auto_cloud_mode,omitempty"`
+	CloudProfileID     string `json:"cloud_profile_id,omitempty"`
+	CloudTargetDir     string `json:"cloud_target_dir,omitempty"`
 	SourceLinkID       string `json:"-"`
 }
 
@@ -87,12 +90,15 @@ type SessionStatus struct {
 }
 
 type CompleteResult struct {
-	UploadID  string `json:"upload_id"`
-	RootID    string `json:"root_id"`
-	FinalPath string `json:"final_path"`
-	Filename  string `json:"filename"`
-	Size      int64  `json:"size"`
-	Skipped   bool   `json:"skipped"`
+	UploadID       string `json:"upload_id"`
+	RootID         string `json:"root_id"`
+	FinalPath      string `json:"final_path"`
+	Filename       string `json:"filename"`
+	Size           int64  `json:"size"`
+	Skipped        bool   `json:"skipped"`
+	AutoCloudMode  string `json:"auto_cloud_mode,omitempty"`
+	CloudProfileID string `json:"cloud_profile_id,omitempty"`
+	CloudTargetDir string `json:"cloud_target_dir,omitempty"`
 }
 
 type sessionRecord struct {
@@ -108,6 +114,9 @@ type sessionRecord struct {
 	Status         string
 	SourceLinkID   string
 	FinalRelPath   string
+	AutoCloudMode  string
+	CloudProfileID string
+	CloudTargetDir string
 	CreatedAt      int64
 	UpdatedAt      int64
 	ExpiresAt      int64
@@ -240,15 +249,24 @@ func (m *Manager) InitSession(req InitRequest) (*SessionStatus, bool, error) {
 	}
 	_ = f.Close()
 
+	autoCloudMode := strings.TrimSpace(req.AutoCloudMode)
+	if autoCloudMode != "enabled" && autoCloudMode != "disabled" {
+		autoCloudMode = "default"
+	}
+	cloudProf := strings.TrimSpace(req.CloudProfileID)
+	cloudDir := strings.TrimSpace(req.CloudTargetDir)
+
 	exp := now.Add(ttl).Unix()
 	_, err = m.db.SQL.Exec(
 		`INSERT INTO upload_sessions(
 			id, root_id, target_rel_path, filename, file_size, chunk_size, total_chunks,
 			fingerprint, conflict_policy, status, source_link_id, final_rel_path,
+			auto_cloud_mode, cloud_profile_id, cloud_target_dir,
 			created_at, updated_at, expires_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
 		id, root.ID, cleanDir, req.Filename, req.FileSize, chunkSize, totalChunks,
 		req.Fingerprint, req.ConflictPolicy, StatusActive, req.SourceLinkID,
+		autoCloudMode, cloudProf, cloudDir,
 		now.Unix(), now.Unix(), exp,
 	)
 	if err != nil {
@@ -281,6 +299,7 @@ func (m *Manager) loadSession(id string) (*sessionRecord, error) {
 	err := m.db.SQL.QueryRow(
 		`SELECT id, root_id, target_rel_path, filename, file_size, chunk_size, total_chunks,
 		        fingerprint, conflict_policy, status, source_link_id, final_rel_path,
+		        auto_cloud_mode, cloud_profile_id, cloud_target_dir,
 		        created_at, updated_at, expires_at
 		 FROM upload_sessions WHERE id = ?`,
 		id,
@@ -288,6 +307,7 @@ func (m *Manager) loadSession(id string) (*sessionRecord, error) {
 		&rec.ID, &rec.RootID, &rec.TargetRelPath, &rec.Filename, &rec.FileSize,
 		&rec.ChunkSize, &rec.TotalChunks, &rec.Fingerprint, &rec.ConflictPolicy,
 		&rec.Status, &rec.SourceLinkID, &rec.FinalRelPath,
+		&rec.AutoCloudMode, &rec.CloudProfileID, &rec.CloudTargetDir,
 		&rec.CreatedAt, &rec.UpdatedAt, &rec.ExpiresAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -597,12 +617,15 @@ func (m *Manager) CompleteSession(sessionID, expectedLinkID string) (*CompleteRe
 	m.locks.Delete(sessionID)
 
 	return &CompleteResult{
-		UploadID:  rec.ID,
-		RootID:    rec.RootID,
-		FinalPath: finalRel,
-		Filename:  finalName,
-		Size:      rec.FileSize,
-		Skipped:   skipped,
+		UploadID:       rec.ID,
+		RootID:         rec.RootID,
+		FinalPath:      finalRel,
+		Filename:       finalName,
+		Size:           rec.FileSize,
+		Skipped:        skipped,
+		AutoCloudMode:  rec.AutoCloudMode,
+		CloudProfileID: rec.CloudProfileID,
+		CloudTargetDir: rec.CloudTargetDir,
 	}, nil
 }
 

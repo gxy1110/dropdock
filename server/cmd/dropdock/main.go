@@ -16,8 +16,11 @@ import (
 	"dropdock/server/internal/api"
 	"dropdock/server/internal/auth"
 	"dropdock/server/internal/config"
+	"dropdock/server/internal/dl"
 	"dropdock/server/internal/fsops"
 	"dropdock/server/internal/links"
+	"dropdock/server/internal/notify"
+	"dropdock/server/internal/openlist"
 	"dropdock/server/internal/storage"
 	"dropdock/server/internal/upload"
 )
@@ -37,7 +40,7 @@ func main() {
 		log.Fatalf("load config failed: %v", err)
 	}
 
-	db, err := storage.Open(cfg.DataDir)
+	db, err := storage.OpenWithKey(cfg.DataDir, cfg.EncryptionKey)
 	if err != nil {
 		log.Fatalf("open database failed: %v", err)
 	}
@@ -74,22 +77,25 @@ func main() {
 		log.Println("============================================================")
 	}
 
+	wsHub := api.NewWSHub()
+	notifier := notify.NewNotifier()
 	trashSvc := fsops.NewTrashService(cfg, db)
 	uploadMgr := upload.NewManager(cfg, db)
 	linkSvc := links.NewService(cfg, db)
+	dlMgr := dl.NewManager(cfg, db, notifier, wsHub.Broadcast)
+	olMgr := openlist.NewManager(cfg, db, trashSvc, notifier, wsHub.Broadcast)
+	dlMgr.SetCompletedCallback(olMgr.EnqueueFromDownload)
 
-	apiServer := api.NewServer(cfg, db, authSvc, trashSvc, uploadMgr, linkSvc)
+	apiServer := api.NewServer(cfg, db, authSvc, trashSvc, uploadMgr, linkSvc, dlMgr, olMgr, notifier, wsHub)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           apiServer.Handler(),
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       120 * time.Second,
-		// No tight WriteTimeout / ReadTimeout because single file downloads,
-		// streaming ZIPs, and slow WAN chunk uploads may span long transfers.
 	}
 
-	// Background cleanup worker for expired .part upload sessions and .trash entries.
+	// Background cleanup worker for expired .part upload sessions, .trash entries, and orphaned links.
 	stopCleaner := make(chan struct{})
 	go func() {
 		runCleanup := func() {
@@ -117,7 +123,7 @@ func main() {
 	}()
 
 	settings, _ := db.GetRuntimeSettings()
-	log.Printf("DropDock v%s starting on %s (server_id=%s, roots=%d)", api.Version, cfg.Listen, settings.ServerID, len(cfg.Roots))
+	log.Printf("DropDock v%s starting on %s (server_id=%s, roots=%d, temp=%s)", api.Version, cfg.Listen, settings.ServerID, len(cfg.Roots), cfg.TempDir)
 	for _, r := range cfg.Roots {
 		log.Printf("  mounted root [%s] %s -> %s", r.ID, r.Name, r.Path)
 	}
@@ -142,7 +148,7 @@ func main() {
 
 	select {
 	case sig := <-sigCh:
-		log.Printf("received signal %s, shutting down gracefully (up to 15s for active chunks)...", sig)
+		log.Printf("received signal %s, shutting down gracefully (up to 15s for active tasks)...", sig)
 	case serveErr := <-errCh:
 		if serveErr != nil {
 			log.Fatalf("server failed: %v", serveErr)
@@ -150,6 +156,8 @@ func main() {
 	}
 
 	close(stopCleaner)
+	dlMgr.Stop()
+	olMgr.Stop()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {

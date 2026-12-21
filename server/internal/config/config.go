@@ -27,16 +27,20 @@ type TLSConfig struct {
 type Config struct {
 	Listen              string       `yaml:"listen"`
 	DataDir             string       `yaml:"data_dir"`
+	TempDir             string       `yaml:"temp_dir"`
 	ServerName          string       `yaml:"server_name"`
 	Roots               []RootConfig `yaml:"roots"`
 	AdminPassword       string       `yaml:"admin_password"`
 	JWTSecret           string       `yaml:"jwt_secret"`
+	EncryptionKey       string       `yaml:"encryption_key"`
 	TrustedProxies      []string     `yaml:"trusted_proxies"`
 	TLS                 TLSConfig    `yaml:"tls"`
 	MaxChunkSizeMB      int          `yaml:"max_chunk_size_mb"`
 	RateLimitPerMin     int          `yaml:"rate_limit_per_min"`
 	SessionTTLHours     int          `yaml:"session_ttl_hours"`
 	InvalidateOnRestart *bool        `yaml:"invalidate_on_restart"`
+	FFmpegBin           string       `yaml:"ffmpeg_bin"`
+	YTDLPBin            string       `yaml:"ytdlp_bin"`
 }
 
 func Default() *Config {
@@ -90,17 +94,41 @@ func Load(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("create data_dir %q: %w", cfg.DataDir, err)
 	}
 
-	// If no roots configured, initialize a safe default directory under data_dir.
+	if strings.TrimSpace(cfg.TempDir) == "" {
+		cfg.TempDir = filepath.Join(cfg.DataDir, "temp")
+	}
+	absTemp, err := filepath.Abs(cfg.TempDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve temp_dir: %w", err)
+	}
+	cfg.TempDir = absTemp
+
+	for _, dir := range []string{cfg.TempDir, filepath.Join(cfg.DataDir, "cookies"), filepath.Join(cfg.DataDir, "bin")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create internal dir %q: %w", dir, err)
+		}
+	}
+
+	// If no roots configured, initialize safe default directories under data_dir.
 	if len(cfg.Roots) == 0 {
-		defaultRoot := filepath.Join(cfg.DataDir, "uploads")
-		if err := os.MkdirAll(defaultRoot, 0o755); err != nil {
+		uploadsRoot := filepath.Join(cfg.DataDir, "uploads")
+		downloadsRoot := filepath.Join(cfg.DataDir, "downloads")
+		if err := os.MkdirAll(uploadsRoot, 0o755); err != nil {
 			return nil, fmt.Errorf("create default upload root: %w", err)
+		}
+		if err := os.MkdirAll(downloadsRoot, 0o755); err != nil {
+			return nil, fmt.Errorf("create default download root: %w", err)
 		}
 		cfg.Roots = []RootConfig{
 			{
-				ID:   "default",
-				Name: "默认存储",
-				Path: defaultRoot,
+				ID:   "uploads",
+				Name: "文件上传",
+				Path: uploadsRoot,
+			},
+			{
+				ID:   "downloads",
+				Name: "离线下载",
+				Path: downloadsRoot,
 			},
 		}
 	}
@@ -131,6 +159,12 @@ func Load(configPath string) (*Config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("resolve root %q path: %w", r.ID, err)
 		}
+		// Auto-create root directory if missing (helpful when adding downloads root on upgrade).
+		if _, statErr := os.Stat(absPath); os.IsNotExist(statErr) {
+			if mkErr := os.MkdirAll(absPath, 0o755); mkErr != nil {
+				return nil, fmt.Errorf("create root %q path %q: %w", r.ID, absPath, mkErr)
+			}
+		}
 		info, err := os.Stat(absPath)
 		if err != nil {
 			return nil, fmt.Errorf("root %q path %q not accessible: %w", r.ID, absPath, err)
@@ -155,6 +189,9 @@ func applyEnv(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("DROPDOCK_DATA_DIR")); v != "" {
 		cfg.DataDir = v
 	}
+	if v := strings.TrimSpace(os.Getenv("DROPDOCK_TEMP_DIR")); v != "" {
+		cfg.TempDir = v
+	}
 	if v := strings.TrimSpace(os.Getenv("DROPDOCK_SERVER_NAME")); v != "" {
 		cfg.ServerName = v
 	}
@@ -163,6 +200,15 @@ func applyEnv(cfg *Config) {
 	}
 	if v := strings.TrimSpace(os.Getenv("DROPDOCK_JWT_SECRET")); v != "" {
 		cfg.JWTSecret = v
+	}
+	if v := strings.TrimSpace(os.Getenv("DROPDOCK_ENCRYPTION_KEY")); v != "" {
+		cfg.EncryptionKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv("DROPDOCK_FFMPEG_BIN")); v != "" {
+		cfg.FFmpegBin = v
+	}
+	if v := strings.TrimSpace(os.Getenv("DROPDOCK_YTDLP_BIN")); v != "" {
+		cfg.YTDLPBin = v
 	}
 	if v := strings.TrimSpace(os.Getenv("DROPDOCK_TLS_CERT")); v != "" {
 		cfg.TLS.CertFile = v
@@ -247,6 +293,17 @@ func (c *Config) RootByID(id string) (RootConfig, bool) {
 		if r.ID == id {
 			return r, true
 		}
+	}
+	return RootConfig{}, false
+}
+
+// DefaultDownloadRoot returns the preferred root for offline downloads ("downloads" if present, else first root).
+func (c *Config) DefaultDownloadRoot() (RootConfig, bool) {
+	if r, ok := c.RootByID("downloads"); ok {
+		return r, true
+	}
+	if len(c.Roots) > 0 {
+		return c.Roots[0], true
 	}
 	return RootConfig{}, false
 }
