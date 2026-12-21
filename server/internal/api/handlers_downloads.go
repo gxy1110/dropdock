@@ -35,7 +35,7 @@ func (s *Server) handleParseCurl(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
 	}
-	parsed, err := netutil.ParseCurlCommand(req.Command)
+	parsed, err := netutil.ParseCURL(req.Command)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "PARSE_CURL_FAILED", err.Error())
 		return
