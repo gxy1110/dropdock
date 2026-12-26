@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     stop_grace_period: 20s
     environment:
       - TZ=Asia/Shanghai

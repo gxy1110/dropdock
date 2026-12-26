@@ -19,7 +19,9 @@ import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +51,7 @@ import dev.daji.designkit.ui.DkTextStyle
 import dev.daji.designkit.ui.dkColors
 import dev.dropdock.app.model.OpenListJobItem
 import dev.dropdock.app.model.ServerNode
+import dev.dropdock.app.model.TGJobItem
 import dev.dropdock.app.model.TransferStatus
 import dev.dropdock.app.model.TransferTask
 import dev.dropdock.app.util.Formatters
@@ -57,6 +60,9 @@ import dev.dropdock.app.util.Formatters
 fun TransfersScreen(
     tasks: List<TransferTask>,
     cloudJobs: List<OpenListJobItem>,
+    tgJobs: List<TGJobItem>,
+    requestedSubTab: Int?,
+    onConsumeSubTab: () -> Unit,
     activeNode: ServerNode?,
     listState: LazyListState,
     chromeState: DkChromeState?,
@@ -73,11 +79,23 @@ fun TransfersScreen(
     onCancelCloudJob: (String) -> Unit,
     onDeleteCloudJob: (String) -> Unit,
     onClearCloudJobs: () -> Unit,
+    onRefreshTGJobs: () -> Unit,
+    onRetryTGJob: (String) -> Unit,
+    onCancelTGJob: (String) -> Unit,
+    onDeleteTGJob: (String) -> Unit,
+    onClearTGJobs: () -> Unit,
     onAddNode: () -> Unit,
 ) {
     val colors = dkColors()
     var subTab by rememberSaveable { mutableIntStateOf(0) }
     var showUploadSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(requestedSubTab) {
+        if (requestedSubTab != null) {
+            subTab = requestedSubTab
+            onConsumeSubTab()
+        }
+    }
 
     val ongoing = remember(tasks) { tasks.filter { it.status != TransferStatus.COMPLETED } }
     val completed = remember(tasks) { tasks.filter { it.status == TransferStatus.COMPLETED } }
@@ -170,11 +188,17 @@ fun TransfersScreen(
             item(key = "subtabs") {
                 Column(modifier = Modifier.padding(bottom = DkSpacing.md)) {
                     DkTabRow(
-                        tabs = listOf("上传中 (${ongoing.size})", "已完成 (${completed.size})", "云盘 (${cloudJobs.size})"),
+                        tabs = listOf(
+                            "上传 (${ongoing.size})",
+                            "完成 (${completed.size})",
+                            "云盘 (${cloudJobs.size})",
+                            "TG (${tgJobs.size})",
+                        ),
                         selectedIndex = subTab,
                         onSelect = {
                             subTab = it
                             if (it == 2) onRefreshCloudJobs()
+                            else if (it == 3) onRefreshTGJobs()
                         },
                     )
                     if (subTab == 1 && completed.isNotEmpty()) {
@@ -206,11 +230,52 @@ fun TransfersScreen(
                                 )
                             }
                         }
+                    } else if (subTab == 3) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = DkSpacing.sm),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            DkButton(
+                                text = "刷新",
+                                variant = DkButtonVariant.Text,
+                                onClick = onRefreshTGJobs,
+                            )
+                            if (tgJobs.isNotEmpty()) {
+                                DkButton(
+                                    text = "清理已完成/跳过",
+                                    variant = DkButtonVariant.Text,
+                                    onClick = onClearTGJobs,
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            if (subTab == 2) {
+            if (subTab == 3) {
+                if (tgJobs.isEmpty()) {
+                    item(key = "empty_tg") {
+                        DkCard {
+                            DkEmptyState(
+                                title = "暂无 Telegram 推送记录",
+                                description = "在「文件」或「下载」页点击推送到 TG，即可查看转码、分段与发送进度。",
+                                icon = Icons.Rounded.Send,
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(tgJobs, key = { _, j -> "tg:${j.id}" }) { index, job ->
+                        DkGroupItem(index = index, count = tgJobs.size) {
+                            TGJobRow(
+                                job = job,
+                                onRetry = { onRetryTGJob(job.id) },
+                                onCancel = { onCancelTGJob(job.id) },
+                                onDelete = { onDeleteTGJob(job.id) },
+                            )
+                        }
+                    }
+                }
+            } else if (subTab == 2) {
                 if (cloudJobs.isEmpty()) {
                     item(key = "empty_cloud") {
                         DkCard {
@@ -504,6 +569,105 @@ private fun CloudJobRow(
                 Spacer(Modifier.width(DkSpacing.sm))
                 DkText(
                     text = Formatters.bytes(job.fileSize),
+                    style = DkTextStyle.Caption,
+                    color = colors.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TGJobRow(
+    job: TGJobItem,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = dkColors()
+    val pct = (job.progress / 100.0).toFloat().coerceIn(0f, 1f)
+    val (stLabel, stColor) = when (job.status) {
+        "completed" -> "已推送" to colors.positive
+        "skipped" -> "同群跳过" to colors.positive
+        "failed" -> "失败" to colors.error
+        "transcoding" -> "转码中" to colors.primary
+        "splitting" -> "分段中" to colors.primary
+        "uploading" -> "推送中" to colors.primary
+        "probing" -> "探测中" to colors.primary
+        else -> "排队中" to colors.onSurfaceVariant
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DkSpacing.lg, vertical = DkSpacing.md),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                DkText(
+                    text = job.sourceName,
+                    style = DkTextStyle.Subtitle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(DkSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = DkSpacing.xs),
+                ) {
+                    DkStatusTag(text = stLabel, color = stColor)
+                    if (job.totalParts > 1) {
+                        DkStatusTag(text = "${job.sentParts}/${job.totalParts}", color = colors.onSurfaceVariant)
+                    }
+                    if (job.profileName.isNotEmpty()) {
+                        DkText(
+                            text = job.profileName,
+                            style = DkTextStyle.Caption,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(DkSpacing.xs))
+            if (job.status == "failed" || job.status == "canceled") {
+                DkIconButton(Icons.Rounded.Refresh, "重试", onClick = onRetry, tint = colors.primary)
+            }
+            if (job.isActive) {
+                DkIconButton(Icons.Rounded.Close, "取消", onClick = onCancel, tint = colors.onSurfaceVariant)
+            } else {
+                DkIconButton(Icons.Rounded.Close, "移除记录", onClick = onDelete, tint = colors.onSurfaceVariant)
+            }
+        }
+
+        Spacer(Modifier.height(DkSpacing.sm))
+        DkProgressBar(
+            progress = if (job.status == "probing" || job.status == "transcoding") null else pct,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(DkSpacing.xs))
+
+        val desc = when {
+            job.errorMessage.isNotEmpty() -> job.errorMessage
+            job.skipReason.isNotEmpty() -> job.skipReason
+            job.stageMessage.isNotEmpty() -> job.stageMessage
+            else -> job.chatId
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            DkText(
+                text = desc,
+                style = DkTextStyle.Caption,
+                color = if (job.errorMessage.isNotEmpty()) colors.error else colors.onSurfaceVariant,
+                maxLines = 2,
+                modifier = Modifier.weight(1f),
+            )
+            if (job.fileSize > 0) {
+                Spacer(Modifier.width(DkSpacing.sm))
+                val right = if (job.speedBps > 0) Formatters.speed(job.speedBps.toDouble()) else Formatters.bytes(job.fileSize)
+                DkText(
+                    text = right,
                     style = DkTextStyle.Caption,
                     color = colors.onSurfaceVariant,
                     fontFamily = FontFamily.Monospace,

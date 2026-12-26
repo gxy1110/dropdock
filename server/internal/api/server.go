@@ -20,24 +20,27 @@ import (
 	"dropdock/server/internal/notify"
 	"dropdock/server/internal/openlist"
 	"dropdock/server/internal/storage"
+	"dropdock/server/internal/tg"
 	"dropdock/server/internal/upload"
 	"dropdock/server/internal/webembed"
 )
 
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 type Server struct {
-	cfg       *config.Config
-	db        *storage.DB
-	auth      *auth.Service
-	trash     *fsops.TrashService
-	uploads   *upload.Manager
-	links     *links.Service
-	downloads *dl.Manager
-	openlist  *openlist.Manager
-	notifier  *notify.Notifier
-	wsHub     *WSHub
-	mux       *http.ServeMux
+	cfg        *config.Config
+	db         *storage.DB
+	auth       *auth.Service
+	trash      *fsops.TrashService
+	uploads    *upload.Manager
+	links      *links.Service
+	downloads  *dl.Manager
+	openlist   *openlist.Manager
+	tg         *tg.Manager
+	notifier   *notify.Notifier
+	wsHub      *WSHub
+	previewSem chan struct{}
+	mux        *http.ServeMux
 }
 
 func NewServer(
@@ -49,21 +52,24 @@ func NewServer(
 	linkSvc *links.Service,
 	dlMgr *dl.Manager,
 	olMgr *openlist.Manager,
+	tgMgr *tg.Manager,
 	notifier *notify.Notifier,
 	wsHub *WSHub,
 ) *Server {
 	s := &Server{
-		cfg:       cfg,
-		db:        db,
-		auth:      authSvc,
-		trash:     trashSvc,
-		uploads:   uploadMgr,
-		links:     linkSvc,
-		downloads: dlMgr,
-		openlist:  olMgr,
-		notifier:  notifier,
-		wsHub:     wsHub,
-		mux:       http.NewServeMux(),
+		cfg:        cfg,
+		db:         db,
+		auth:       authSvc,
+		trash:      trashSvc,
+		uploads:    uploadMgr,
+		links:      linkSvc,
+		downloads:  dlMgr,
+		openlist:   olMgr,
+		tg:         tgMgr,
+		notifier:   notifier,
+		wsHub:      wsHub,
+		previewSem: make(chan struct{}, 2),
+		mux:        http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
@@ -103,6 +109,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/files", s.requireAdmin(s.handleDeleteFiles))
 	s.mux.HandleFunc("GET /api/files/download", s.requireAdmin(s.handleDownloadFile))
 	s.mux.HandleFunc("POST /api/files/download-zip", s.requireAdmin(s.handleDownloadZip))
+	s.mux.HandleFunc("GET /api/files/preview-meta", s.requireAdmin(s.handlePreviewMeta))
+	s.mux.HandleFunc("GET /api/files/preview", s.requireAdmin(s.handlePreviewFile))
 
 	// Trash
 	s.mux.HandleFunc("GET /api/trash", s.requireAdmin(s.handleListTrash))
@@ -143,6 +151,19 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/openlist/jobs/{id}/cancel", s.requireAdmin(s.handleCancelOpenListJob))
 	s.mux.HandleFunc("DELETE /api/openlist/jobs/{id}", s.requireAdmin(s.handleDeleteOpenListJob))
 	s.mux.HandleFunc("POST /api/openlist/jobs/clear", s.requireAdmin(s.handleClearOpenListJobs))
+
+	// Telegram Push Profiles & Jobs
+	s.mux.HandleFunc("GET /api/tg/profiles", s.requireAdmin(s.handleListTGProfiles))
+	s.mux.HandleFunc("POST /api/tg/profiles", s.requireAdmin(s.handleCreateTGProfile))
+	s.mux.HandleFunc("PATCH /api/tg/profiles/{id}", s.requireAdmin(s.handleUpdateTGProfile))
+	s.mux.HandleFunc("DELETE /api/tg/profiles/{id}", s.requireAdmin(s.handleDeleteTGProfile))
+	s.mux.HandleFunc("POST /api/tg/profiles/{id}/test", s.requireAdmin(s.handleTestTGProfile))
+	s.mux.HandleFunc("GET /api/tg/jobs", s.requireAdmin(s.handleListTGJobs))
+	s.mux.HandleFunc("POST /api/tg/jobs", s.requireAdmin(s.handleCreateTGJobs))
+	s.mux.HandleFunc("POST /api/tg/jobs/{id}/retry", s.requireAdmin(s.handleRetryTGJob))
+	s.mux.HandleFunc("POST /api/tg/jobs/{id}/cancel", s.requireAdmin(s.handleCancelTGJob))
+	s.mux.HandleFunc("DELETE /api/tg/jobs/{id}", s.requireAdmin(s.handleDeleteTGJob))
+	s.mux.HandleFunc("POST /api/tg/jobs/clear", s.requireAdmin(s.handleClearTGJobs))
 
 	// Links (Admin)
 	s.mux.HandleFunc("GET /api/links", s.requireAdmin(s.handleListLinks))

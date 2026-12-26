@@ -349,3 +349,80 @@ data class OpenListRemoteEntryItem(
     val size: Long,
     val isDir: Boolean,
 )
+
+// ---------- Telegram Push Engine & File Preview Models ----------
+
+data class TGPathMappingItem(
+    val dropDockPrefix: String,
+    val botApiPrefix: String,
+)
+
+data class TGProfileItem(
+    val id: String,
+    val name: String,
+    val enabled: Boolean = true,
+    val isDefault: Boolean = false,
+    val apiBase: String = "https://api.telegram.org",
+    val hasBotToken: Boolean = false,
+    val botTokenMask: String = "",
+    val chatId: String = "",
+    val messageThreadId: Long = 0,
+    val localPathEnabled: Boolean = false,
+    val localPathMaps: List<TGPathMappingItem> = emptyList(),
+    val maxSegmentMb: Int = 1800,
+    val transcodeMode: String = "smart",
+    val imageDualSend: Boolean = true,
+    val captionTemplate: String = "{name}",
+    val dedupEnabled: Boolean = true,
+    val defaultLocalAction: String = "keep",
+    val silentSend: Boolean = false,
+    val lastStatus: String = "untested",
+    val lastError: String = "",
+)
+
+data class TGJobItem(
+    val id: String,
+    val profileId: String,
+    val profileName: String,
+    val chatId: String,
+    val messageThreadId: Long = 0,
+    val sourceType: String = "manual",
+    val rootId: String = "",
+    val localRelPath: String = "",
+    val sourceName: String = "",
+    val fileSize: Long = 0,
+    val status: String = "queued",
+    val stageMessage: String = "",
+    val progress: Double = 0.0,
+    val speedBps: Long = 0,
+    val totalParts: Int = 0,
+    val sentParts: Int = 0,
+    val skipReason: String = "",
+    val errorMessage: String = "",
+) {
+    val isActive: Boolean
+        get() = status in setOf("queued", "probing", "transcoding", "splitting", "uploading")
+}
+
+data class PreviewMetaItem(
+    val kind: String, // image | video | audio | pdf | markdown | text | unsupported
+    val name: String,
+    val ext: String,
+    val mime: String,
+    val size: Long,
+    val browserPlayable: Boolean = true,
+    val needsTranscode: Boolean = false,
+    val canTranscode: Boolean = false,
+    val durationSec: Double = 0.0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val videoCodec: String = "",
+    val audioCodec: String = "",
+    val textMaxBytes: Long = 2L * 1024 * 1024,
+)
+
+data class PreviewTextResponse(
+    val text: String,
+    val truncated: Boolean,
+    val totalSize: Long,
+)

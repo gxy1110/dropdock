@@ -221,6 +221,8 @@ export interface DownloadTask {
   auto_cloud_mode?: string;
   cloud_profile_id?: string;
   cloud_target_dir?: string;
+  auto_tg_mode?: string;
+  tg_profile_id?: string;
   error_message?: string;
   created_at: string;
   updated_at: string;
@@ -357,6 +359,105 @@ export interface AdvancedSettings {
   auto_cloud_download_keep_subdir: boolean;
   auto_cloud_download_local_action: 'keep' | 'trash' | 'delete';
   auto_cloud_download_conflict: 'skip' | 'overwrite' | 'rename';
+
+  tg_max_transcode: number;
+  auto_tg_upload: boolean;
+  auto_tg_upload_profile_id: string;
+  auto_tg_upload_local_action: 'keep' | 'trash' | 'delete';
+  auto_tg_download: boolean;
+  auto_tg_download_profile_id: string;
+  auto_tg_download_local_action: 'keep' | 'trash' | 'delete';
+}
+
+// ---------- Telegram Push Engine ----------
+
+export interface TGPathMapping {
+  dropdock_prefix: string;
+  botapi_prefix: string;
+}
+
+export interface TGProfile {
+  id: string;
+  name: string;
+  enabled: boolean;
+  is_default: boolean;
+  api_base: string;
+  bot_token?: string;
+  has_bot_token: boolean;
+  bot_token_mask?: string;
+  chat_id: string;
+  message_thread_id: number;
+  local_path_enabled: boolean;
+  local_path_maps: TGPathMapping[];
+  max_segment_mb: number;
+  transcode_mode: 'smart' | 'remux_only' | 'none';
+  image_dual_send: boolean;
+  caption_template: string;
+  dedup_enabled: boolean;
+  default_local_action: 'keep' | 'trash' | 'delete';
+  silent_send: boolean;
+  last_status: 'untested' | 'ok' | 'error';
+  last_error?: string;
+  updated_at: string;
+}
+
+export type TGJobStatus =
+  | 'queued'
+  | 'probing'
+  | 'transcoding'
+  | 'splitting'
+  | 'uploading'
+  | 'completed'
+  | 'skipped'
+  | 'failed'
+  | 'canceled';
+
+export interface TGJob {
+  id: string;
+  profile_id: string;
+  profile_name?: string;
+  chat_id?: string;
+  message_thread_id?: number;
+  source_type: 'manual' | 'auto_upload' | 'auto_download';
+  source_ref_id?: string;
+  root_id: string;
+  local_rel_path: string;
+  source_name: string;
+  file_size: number;
+  caption?: string;
+  local_action: 'keep' | 'trash' | 'delete';
+  force_push?: boolean;
+  status: TGJobStatus;
+  stage_message?: string;
+  progress: number;
+  uploaded_bytes: number;
+  total_bytes: number;
+  speed_bps: number;
+  total_parts: number;
+  sent_parts: number;
+  sent_message_ids?: number[];
+  skip_reason?: string;
+  error_message?: string;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+}
+
+export interface PreviewMeta {
+  kind: 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'text' | 'unsupported';
+  name: string;
+  ext: string;
+  mime: string;
+  size: number;
+  browser_playable: boolean;
+  needs_transcode: boolean;
+  can_transcode: boolean;
+  duration_sec?: number;
+  width?: number;
+  height?: number;
+  video_codec?: string;
+  audio_codec?: string;
+  text_max_bytes?: number;
 }
 
 export interface APIKeyItem {
@@ -506,6 +607,34 @@ export const api = {
     const params = new URLSearchParams({ root, path, token: getAdminToken() });
     return `${runtimeBaseUrl}/api/files/download?${params.toString()}`;
   },
+  previewMeta: (root: string, path: string) => {
+    const params = new URLSearchParams({ root, path });
+    return apiFetch<PreviewMeta>(`/api/files/preview-meta?${params.toString()}`);
+  },
+  previewUrl: (
+    root: string,
+    path: string,
+    opts?: { transcode?: boolean; start?: number; maxBytes?: number },
+  ) => {
+    const params = new URLSearchParams({ root, path, token: getAdminToken() });
+    if (opts?.transcode) params.set('transcode', '1');
+    if (opts?.start && opts.start > 0) params.set('start', String(Math.floor(opts.start)));
+    if (opts?.maxBytes && opts.maxBytes > 0) params.set('max_bytes', String(opts.maxBytes));
+    return `${runtimeBaseUrl}/api/files/preview?${params.toString()}`;
+  },
+  fetchPreviewText: async (root: string, path: string, maxBytes = 2 * 1024 * 1024) => {
+    const params = new URLSearchParams({ root, path, max_bytes: String(maxBytes) });
+    const res = await fetch(`${runtimeBaseUrl}/api/files/preview?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${getAdminToken()}` },
+    });
+    if (!res.ok) throw new Error(`加载预览失败 (${res.status})`);
+    const text = await res.text();
+    return {
+      text,
+      truncated: res.headers.get('X-Preview-Truncated') === 'true',
+      totalSize: Number(res.headers.get('X-Total-Size') || '0'),
+    };
+  },
   downloadZip: async (root_id: string, paths: string[], archive_name?: string) => {
     const res = await fetch(`${runtimeBaseUrl}/api/files/download-zip`, {
       method: 'POST',
@@ -582,6 +711,8 @@ export const api = {
     auto_cloud_mode?: 'default' | 'enabled' | 'disabled';
     cloud_profile_id?: string;
     cloud_target_dir?: string;
+    auto_tg_mode?: 'default' | 'enabled' | 'disabled';
+    tg_profile_id?: string;
   }) => apiFetch<DownloadTask>('/api/downloads', { method: 'POST', body: JSON.stringify(payload) }),
   batchCreateDownloads: (payload: {
     urls: string[];
@@ -593,6 +724,8 @@ export const api = {
     auto_cloud_mode?: 'default' | 'enabled' | 'disabled';
     cloud_profile_id?: string;
     cloud_target_dir?: string;
+    auto_tg_mode?: 'default' | 'enabled' | 'disabled';
+    tg_profile_id?: string;
   }) =>
     apiFetch<{ created: DownloadTask[]; failed: string[] }>('/api/downloads/batch', {
       method: 'POST',
@@ -651,6 +784,43 @@ export const api = {
     apiFetch(`/api/openlist/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   deleteOpenListJob: (id: string) => apiFetch(`/api/openlist/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   clearOpenListJobs: () => apiFetch<{ cleared: number }>('/api/openlist/jobs/clear', { method: 'POST' }),
+
+  // Telegram push profiles & jobs
+  listTGProfiles: () => apiFetch<{ profiles: TGProfile[] }>('/api/tg/profiles'),
+  createTGProfile: (payload: Partial<TGProfile>) =>
+    apiFetch<TGProfile>('/api/tg/profiles', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTGProfile: (id: string, payload: Partial<TGProfile>) =>
+    apiFetch<TGProfile>(`/api/tg/profiles/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteTGProfile: (id: string) =>
+    apiFetch(`/api/tg/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  testTGProfile: (id: string) =>
+    apiFetch<{ ok: boolean; message: string }>(`/api/tg/profiles/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    }),
+  listTGJobs: (status = 'all', limit = 200) =>
+    apiFetch<{ jobs: TGJob[] }>(`/api/tg/jobs?status=${encodeURIComponent(status)}&limit=${limit}`),
+  createTGJobs: (payload: {
+    profile_id?: string;
+    root_id: string;
+    paths: string[];
+    message_thread_id?: number;
+    caption?: string;
+    local_action?: 'keep' | 'trash' | 'delete';
+    force_push?: boolean;
+  }) =>
+    apiFetch<{ jobs: TGJob[]; count: number }>('/api/tg/jobs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  retryTGJob: (id: string) =>
+    apiFetch<TGJob>(`/api/tg/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  cancelTGJob: (id: string) =>
+    apiFetch(`/api/tg/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  deleteTGJob: (id: string) => apiFetch(`/api/tg/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  clearTGJobs: () => apiFetch<{ cleared: number }>('/api/tg/jobs/clear', { method: 'POST' }),
 
   // Advanced settings, Notify, API Keys, Cookies
   getAdvancedSettings: () => apiFetch<{ settings: AdvancedSettings }>('/api/settings/advanced'),

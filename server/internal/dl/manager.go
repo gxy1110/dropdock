@@ -238,6 +238,10 @@ func (m *Manager) CreateTask(req model.CreateTaskRequest) (*model.Task, error) {
 	if autoCloud != "enabled" && autoCloud != "disabled" {
 		autoCloud = "default"
 	}
+	autoTG := strings.TrimSpace(req.AutoTGMode)
+	if autoTG != "enabled" && autoTG != "disabled" {
+		autoTG = "default"
+	}
 
 	task := &model.Task{
 		ID:               "dl_" + storage.RandomHex(10),
@@ -262,6 +266,8 @@ func (m *Manager) CreateTask(req model.CreateTaskRequest) (*model.Task, error) {
 		AutoCloudMode:    autoCloud,
 		CloudProfileID:   strings.TrimSpace(req.CloudProfileID),
 		CloudTargetDir:   strings.TrimSpace(req.CloudTargetDir),
+		AutoTGMode:       autoTG,
+		TGProfileID:      strings.TrimSpace(req.TGProfileID),
 		CreatedAt:        time.Now().UTC(),
 		UpdatedAt:        time.Now().UTC(),
 	}

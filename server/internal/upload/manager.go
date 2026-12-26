@@ -66,6 +66,8 @@ type InitRequest struct {
 	AutoCloudMode      string `json:"auto_cloud_mode,omitempty"`
 	CloudProfileID     string `json:"cloud_profile_id,omitempty"`
 	CloudTargetDir     string `json:"cloud_target_dir,omitempty"`
+	AutoTGMode         string `json:"auto_tg_mode,omitempty"`
+	TGProfileID        string `json:"tg_profile_id,omitempty"`
 	SourceLinkID       string `json:"-"`
 }
 
@@ -99,6 +101,8 @@ type CompleteResult struct {
 	AutoCloudMode  string `json:"auto_cloud_mode,omitempty"`
 	CloudProfileID string `json:"cloud_profile_id,omitempty"`
 	CloudTargetDir string `json:"cloud_target_dir,omitempty"`
+	AutoTGMode     string `json:"auto_tg_mode,omitempty"`
+	TGProfileID    string `json:"tg_profile_id,omitempty"`
 }
 
 type sessionRecord struct {
@@ -117,6 +121,8 @@ type sessionRecord struct {
 	AutoCloudMode  string
 	CloudProfileID string
 	CloudTargetDir string
+	AutoTGMode     string
+	TGProfileID    string
 	CreatedAt      int64
 	UpdatedAt      int64
 	ExpiresAt      int64
@@ -255,6 +261,11 @@ func (m *Manager) InitSession(req InitRequest) (*SessionStatus, bool, error) {
 	}
 	cloudProf := strings.TrimSpace(req.CloudProfileID)
 	cloudDir := strings.TrimSpace(req.CloudTargetDir)
+	autoTGMode := strings.TrimSpace(req.AutoTGMode)
+	if autoTGMode != "enabled" && autoTGMode != "disabled" {
+		autoTGMode = "default"
+	}
+	tgProf := strings.TrimSpace(req.TGProfileID)
 
 	exp := now.Add(ttl).Unix()
 	_, err = m.db.SQL.Exec(
@@ -262,11 +273,13 @@ func (m *Manager) InitSession(req InitRequest) (*SessionStatus, bool, error) {
 			id, root_id, target_rel_path, filename, file_size, chunk_size, total_chunks,
 			fingerprint, conflict_policy, status, source_link_id, final_rel_path,
 			auto_cloud_mode, cloud_profile_id, cloud_target_dir,
+			auto_tg_mode, tg_profile_id,
 			created_at, updated_at, expires_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, root.ID, cleanDir, req.Filename, req.FileSize, chunkSize, totalChunks,
 		req.Fingerprint, req.ConflictPolicy, StatusActive, req.SourceLinkID,
 		autoCloudMode, cloudProf, cloudDir,
+		autoTGMode, tgProf,
 		now.Unix(), now.Unix(), exp,
 	)
 	if err != nil {
@@ -300,6 +313,7 @@ func (m *Manager) loadSession(id string) (*sessionRecord, error) {
 		`SELECT id, root_id, target_rel_path, filename, file_size, chunk_size, total_chunks,
 		        fingerprint, conflict_policy, status, source_link_id, final_rel_path,
 		        auto_cloud_mode, cloud_profile_id, cloud_target_dir,
+		        auto_tg_mode, tg_profile_id,
 		        created_at, updated_at, expires_at
 		 FROM upload_sessions WHERE id = ?`,
 		id,
@@ -308,6 +322,7 @@ func (m *Manager) loadSession(id string) (*sessionRecord, error) {
 		&rec.ChunkSize, &rec.TotalChunks, &rec.Fingerprint, &rec.ConflictPolicy,
 		&rec.Status, &rec.SourceLinkID, &rec.FinalRelPath,
 		&rec.AutoCloudMode, &rec.CloudProfileID, &rec.CloudTargetDir,
+		&rec.AutoTGMode, &rec.TGProfileID,
 		&rec.CreatedAt, &rec.UpdatedAt, &rec.ExpiresAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -626,6 +641,8 @@ func (m *Manager) CompleteSession(sessionID, expectedLinkID string) (*CompleteRe
 		AutoCloudMode:  rec.AutoCloudMode,
 		CloudProfileID: rec.CloudProfileID,
 		CloudTargetDir: rec.CloudTargetDir,
+		AutoTGMode:     rec.AutoTGMode,
+		TGProfileID:    rec.TGProfileID,
 	}, nil
 }
 

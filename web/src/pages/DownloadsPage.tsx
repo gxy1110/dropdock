@@ -5,6 +5,7 @@ import {
   ChevronUp,
   CloudUpload,
   Download,
+  Eye,
   Film,
   FolderSearch,
   Layers,
@@ -14,19 +15,23 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   ShieldAlert,
   Sparkles,
   Terminal,
   Trash2,
 } from 'lucide-react';
+import { FilePreviewModal, PreviewItem } from '../components/FilePreviewModal';
 import { OpenListBrowserModal } from '../components/OpenListBrowserModal';
 import { OpenListTransferModal } from '../components/OpenListTransferModal';
+import { TgPushModal } from '../components/TgPushModal';
 import {
   DownloadEngine,
   DownloadTask,
   OpenListProfile,
   ProbeResult,
   StorageRoot,
+  TGProfile,
   api,
 } from '../lib/api';
 import { formatBytes, formatDuration, formatSpeed } from '../lib/format';
@@ -34,12 +39,14 @@ import { useServerEvents } from '../lib/ws';
 
 interface Props {
   onOpenCloudTransfers?: () => void;
+  onOpenTGTransfers?: () => void;
 }
 
-export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
+export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGTransfers }) => {
   const [tasks, setTasks] = useState<DownloadTask[]>([]);
   const [roots, setRoots] = useState<StorageRoot[]>([]);
   const [profiles, setProfiles] = useState<OpenListProfile[]>([]);
+  const [tgProfiles, setTgProfiles] = useState<TGProfile[]>([]);
   const [filter, setFilter] = useState<'all' | 'active' | 'completed' | 'failed'>('all');
   const [loading, setLoading] = useState(false);
 
@@ -69,26 +76,35 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
   const [threads, setThreads] = useState(8);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  // Per-task OpenList auto-transfer override
+  // Per-task OpenList & Telegram auto-push override
   const [autoCloudMode, setAutoCloudMode] = useState<'default' | 'enabled' | 'disabled'>('default');
   const [cloudProfileId, setCloudProfileId] = useState('');
   const [cloudTargetDir, setCloudTargetDir] = useState('');
+  const [autoTgMode, setAutoTgMode] = useState<'default' | 'enabled' | 'disabled'>('default');
+  const [tgProfileId, setTgProfileId] = useState('');
   const [olBrowserOpen, setOlBrowserOpen] = useState(false);
 
-  // Manual OpenList transfer modal for completed download tasks
+  // Manual OpenList / TG / Preview modals for completed download tasks
   const [transferModal, setTransferModal] = useState<{ open: boolean; rootId: string; paths: string[] }>({
     open: false,
     rootId: '',
     paths: [],
   });
+  const [tgModal, setTgModal] = useState<{ open: boolean; rootId: string; paths: string[] }>({
+    open: false,
+    rootId: '',
+    paths: [],
+  });
+  const [previewItem, setPreviewItem] = useState<PreviewItem | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [dlRes, rootsRes, olRes] = await Promise.all([
+      const [dlRes, rootsRes, olRes, tgRes] = await Promise.all([
         api.listDownloads('all'),
         api.listRoots(),
         api.listOpenListProfiles().catch(() => ({ profiles: [] as OpenListProfile[] })),
+        api.listTGProfiles().catch(() => ({ profiles: [] as TGProfile[] })),
       ]);
       setTasks(dlRes.tasks || []);
       setRoots(rootsRes.roots || []);
@@ -100,6 +116,9 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
       const enabledProfiles = (olRes.profiles || []).filter((p) => p.enabled);
       setProfiles(enabledProfiles);
       setCloudProfileId((prev) => prev || enabledProfiles[0]?.id || '');
+      const enabledTg = (tgRes.profiles || []).filter((p) => p.enabled);
+      setTgProfiles(enabledTg);
+      setTgProfileId((prev) => prev || enabledTg.find((p) => p.is_default)?.id || enabledTg[0]?.id || '');
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载离线下载列表失败');
     } finally {
@@ -239,6 +258,8 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
         auto_cloud_mode: autoCloudMode,
         cloud_profile_id: autoCloudMode === 'enabled' ? cloudProfileId || undefined : undefined,
         cloud_target_dir: autoCloudMode === 'enabled' ? cloudTargetDir.trim() || undefined : undefined,
+        auto_tg_mode: autoTgMode,
+        tg_profile_id: autoTgMode === 'enabled' ? tgProfileId || undefined : undefined,
       });
       setUrlInput('');
       setFilename('');
@@ -272,6 +293,8 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
         auto_cloud_mode: autoCloudMode,
         cloud_profile_id: autoCloudMode === 'enabled' ? cloudProfileId || undefined : undefined,
         cloud_target_dir: autoCloudMode === 'enabled' ? cloudTargetDir.trim() || undefined : undefined,
+        auto_tg_mode: autoTgMode,
+        tg_profile_id: autoTgMode === 'enabled' ? tgProfileId || undefined : undefined,
       });
       setBatchInput('');
       setNotice(`已批量创建 ${res.created.length} 个离线下载任务${res.failed?.length ? `（${res.failed.length} 项失败）` : ''}`);
@@ -532,8 +555,8 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
           </div>
         )}
 
-        {/* Quick Storage + Auto Cloud Bar */}
-        <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800">
+        {/* Quick Storage + Auto Cloud & Auto TG Bar */}
+        <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-5 dark:border-slate-800">
           <label className="space-y-1">
             <span className="text-xs font-medium text-slate-500">落盘根目录</span>
             <select
@@ -550,7 +573,7 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
           </label>
 
           <label className="space-y-1">
-            <span className="text-xs font-medium text-slate-500">子目录（留空按类型自动分类）</span>
+            <span className="text-xs font-medium text-slate-500">子目录（留空自动分类）</span>
             <input
               value={saveSubdir}
               onChange={(e) => setSaveSubdir(e.target.value)}
@@ -566,9 +589,22 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
               onChange={(e) => setAutoCloudMode(e.target.value as 'default' | 'enabled' | 'disabled')}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
             >
-              <option value="default">跟随全局自动转存规则</option>
-              <option value="enabled">本次强制自动转存到 OpenList</option>
-              <option value="disabled">本次仅落盘本地，不转存</option>
+              <option value="default">跟随全局规则</option>
+              <option value="enabled">本次强制转存</option>
+              <option value="disabled">本次不转存</option>
+            </select>
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-slate-500">下载完自动推送 TG</span>
+            <select
+              value={autoTgMode}
+              onChange={(e) => setAutoTgMode(e.target.value as 'default' | 'enabled' | 'disabled')}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+            >
+              <option value="default">跟随全局规则</option>
+              <option value="enabled">本次强制推 TG</option>
+              <option value="disabled">本次不推 TG</option>
             </select>
           </label>
 
@@ -579,9 +615,29 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
               onChange={(e) => setUseSmartCategory(e.target.checked)}
               className="h-4 w-4 rounded text-indigo-600"
             />
-            按类型自动建子目录 (Videos/Audio...)
+            按类型自动建子目录
           </label>
         </div>
+
+        {autoTgMode === 'enabled' && (
+          <div className="rounded-xl border border-sky-200/70 bg-sky-50/40 p-3 dark:border-sky-900/50 dark:bg-sky-950/20">
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-slate-500">目标 Telegram 推送群组/频道</span>
+              <select
+                value={tgProfileId}
+                onChange={(e) => setTgProfileId(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs sm:w-80 dark:border-slate-700 dark:bg-slate-900"
+              >
+                <option value="">使用默认 TG 推送目标</option>
+                {tgProfiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.chat_id})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
 
         {/* Per-task OpenList Override */}
         {autoCloudMode === 'enabled' && (
@@ -810,6 +866,36 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
                         <button
                           type="button"
                           onClick={() =>
+                            setPreviewItem({
+                              rootId: task.root_id,
+                              path: task.relative_path,
+                              name: task.filename,
+                            })
+                          }
+                          title="在线预览"
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          预览
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTgModal({
+                              open: true,
+                              rootId: task.root_id,
+                              paths: [task.relative_path],
+                            })
+                          }
+                          title="推送到 Telegram 群组"
+                          className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-900 dark:bg-sky-950/50 dark:text-sky-300"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          推 TG
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
                             setTransferModal({
                               open: true,
                               rootId: task.root_id,
@@ -889,6 +975,28 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers }) => {
         rootId={transferModal.rootId}
         paths={transferModal.paths}
         onSubmitted={() => onOpenCloudTransfers?.()}
+      />
+
+      <TgPushModal
+        open={tgModal.open}
+        onClose={() => setTgModal((prev) => ({ ...prev, open: false }))}
+        rootId={tgModal.rootId}
+        paths={tgModal.paths}
+        onSubmitted={() => onOpenTGTransfers?.()}
+      />
+
+      <FilePreviewModal
+        open={Boolean(previewItem)}
+        item={previewItem}
+        onClose={() => setPreviewItem(null)}
+        onPushTG={(rid, p) => {
+          setPreviewItem(null);
+          setTgModal({ open: true, rootId: rid, paths: [p] });
+        }}
+        onTransferCloud={(rid, p) => {
+          setPreviewItem(null);
+          setTransferModal({ open: true, rootId: rid, paths: [p] });
+        }}
       />
     </div>
   );

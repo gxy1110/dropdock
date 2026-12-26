@@ -40,6 +40,28 @@ func (f *FFmpeg) BinPath() string {
 	return ""
 }
 
+func (f *FFmpeg) ProbePath() string {
+	if bin := f.BinPath(); bin != "" {
+		dir := filepath.Dir(bin)
+		for _, name := range []string{"ffprobe", "ffprobe.exe"} {
+			cand := filepath.Join(dir, name)
+			if _, err := os.Stat(cand); err == nil {
+				return cand
+			}
+		}
+	}
+	for _, name := range []string{"ffprobe", "ffprobe.exe"} {
+		localBin := filepath.Join(f.dataDir, "bin", name)
+		if _, err := os.Stat(localBin); err == nil {
+			return localBin
+		}
+	}
+	if p, err := exec.LookPath("ffprobe"); err == nil {
+		return p
+	}
+	return ""
+}
+
 func (f *FFmpeg) Status(ctx context.Context) model.ToolStatus {
 	bin := f.BinPath()
 	if bin == "" {

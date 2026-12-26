@@ -10,12 +10,19 @@ import dev.dropdock.app.model.OpenListPathMappingItem
 import dev.dropdock.app.model.OpenListProfileItem
 import dev.dropdock.app.model.OpenListRemoteEntryItem
 import dev.dropdock.app.model.PingInfo
+import dev.dropdock.app.model.PreviewMetaItem
+import dev.dropdock.app.model.PreviewTextResponse
 import dev.dropdock.app.model.ProbeResult
 import dev.dropdock.app.model.ServerNode
 import dev.dropdock.app.model.ShareLinkItem
 import dev.dropdock.app.model.StorageRoot
 import dev.dropdock.app.model.StreamVariantItem
+import dev.dropdock.app.model.TGJobItem
+import dev.dropdock.app.model.TGPathMappingItem
+import dev.dropdock.app.model.TGProfileItem
 import dev.dropdock.app.model.TrashItem
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.net.URLEncoder
@@ -510,6 +517,8 @@ class DropDockApi {
         autoCloudMode: String = "default",
         cloudProfileId: String = "",
         cloudTargetDir: String = "",
+        autoTgMode: String = "default",
+        tgProfileId: String = "",
     ): DownloadTaskItem = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("url", url.trim())
@@ -525,6 +534,10 @@ class DropDockApi {
             if (autoCloudMode == "enabled") {
                 if (cloudProfileId.isNotEmpty()) put("cloud_profile_id", cloudProfileId)
                 if (cloudTargetDir.isNotBlank()) put("cloud_target_dir", cloudTargetDir.trim())
+            }
+            put("auto_tg_mode", autoTgMode)
+            if (autoTgMode == "enabled" && tgProfileId.isNotEmpty()) {
+                put("tg_profile_id", tgProfileId)
             }
         }
         val obj = executeJson(
@@ -765,6 +778,263 @@ class DropDockApi {
         progress = o.optDouble("progress", 0.0),
         speed = o.optLong("speed"),
         statusMessage = o.optString("status_message"),
+        errorMessage = o.optString("error_message"),
+    )
+
+    // ---------- File Preview API ----------
+
+    suspend fun getPreviewMeta(baseUrl: String, token: String, rootId: String, path: String): PreviewMetaItem =
+        withContext(Dispatchers.IO) {
+            val qs = "/api/files/preview-meta?root=${enc(rootId)}&path=${enc(path)}"
+            val o = executeJson(authBuilder(baseUrl, qs, token).get().build())
+            PreviewMetaItem(
+                kind = o.optString("kind", "unsupported"),
+                name = o.optString("name"),
+                ext = o.optString("ext"),
+                mime = o.optString("mime"),
+                size = o.optLong("size"),
+                browserPlayable = o.optBoolean("browser_playable", true),
+                needsTranscode = o.optBoolean("needs_transcode", false),
+                canTranscode = o.optBoolean("can_transcode", false),
+                durationSec = o.optDouble("duration_sec", 0.0),
+                width = o.optInt("width"),
+                height = o.optInt("height"),
+                videoCodec = o.optString("video_codec"),
+                audioCodec = o.optString("audio_codec"),
+                textMaxBytes = o.optLong("text_max_bytes", 2L * 1024 * 1024),
+            )
+        }
+
+    fun buildPreviewUrl(
+        baseUrl: String,
+        rootId: String,
+        path: String,
+        transcode: Boolean = false,
+        startSec: Int = 0,
+    ): String {
+        val cleanBase = AppPreferences.normalizeUrl(baseUrl)
+        return buildString {
+            append(cleanBase)
+            append("/api/files/preview?root=").append(enc(rootId))
+            append("&path=").append(enc(path))
+            if (transcode) append("&transcode=1")
+            if (startSec > 0) append("&start=").append(startSec)
+        }
+    }
+
+    suspend fun fetchPreviewText(
+        baseUrl: String,
+        token: String,
+        rootId: String,
+        path: String,
+        maxBytes: Long = 1024L * 1024,
+    ): PreviewTextResponse = withContext(Dispatchers.IO) {
+        val qs = "/api/files/preview?root=${enc(rootId)}&path=${enc(path)}&max_bytes=$maxBytes"
+        val req = authBuilder(baseUrl, qs, token).get().build()
+        transferClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiHttpException(resp.code, "PREVIEW_FAILED", "加载预览失败 (${resp.code})")
+            val text = resp.body?.string().orEmpty()
+            val truncated = resp.header("X-Preview-Truncated") == "true"
+            val totalSize = resp.header("X-Total-Size")?.toLongOrNull() ?: text.length.toLong()
+            PreviewTextResponse(text = text, truncated = truncated, totalSize = totalSize)
+        }
+    }
+
+    suspend fun downloadPreviewToFile(
+        baseUrl: String,
+        token: String,
+        rootId: String,
+        path: String,
+        destFile: File,
+    ): File = withContext(Dispatchers.IO) {
+        destFile.parentFile?.mkdirs()
+        val qs = "/api/files/preview?root=${enc(rootId)}&path=${enc(path)}"
+        val req = authBuilder(baseUrl, qs, token).get().build()
+        transferClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiHttpException(resp.code, "PREVIEW_FAILED", "加载文件失败 (${resp.code})")
+            val body = resp.body ?: throw IOException("空响应体")
+            FileOutputStream(destFile).use { out ->
+                body.byteStream().copyTo(out, 64 * 1024)
+            }
+        }
+        destFile
+    }
+
+    // ---------- Telegram Push Engine API ----------
+
+    suspend fun listTGProfiles(baseUrl: String, token: String): List<TGProfileItem> = withContext(Dispatchers.IO) {
+        val obj = executeJson(authBuilder(baseUrl, "/api/tg/profiles", token).get().build())
+        val arr = obj.optJSONArray("profiles") ?: JSONArray()
+        (0 until arr.length()).map { i -> parseTGProfile(arr.getJSONObject(i)) }
+    }
+
+    suspend fun saveTGProfile(
+        baseUrl: String,
+        token: String,
+        existingId: String?,
+        name: String,
+        botToken: String,
+        apiBase: String,
+        chatId: String,
+        messageThreadId: Long,
+        localPathEnabled: Boolean,
+        localPathMaps: List<TGPathMappingItem>,
+        maxSegmentMb: Int,
+        transcodeMode: String,
+        imageDualSend: Boolean,
+        dedupEnabled: Boolean,
+        silentSend: Boolean,
+        isDefault: Boolean,
+        defaultLocalAction: String,
+    ): TGProfileItem = withContext(Dispatchers.IO) {
+        val mapsArr = JSONArray().apply {
+            localPathMaps.forEach { m ->
+                put(JSONObject().put("dropdock_prefix", m.dropDockPrefix).put("botapi_prefix", m.botApiPrefix))
+            }
+        }
+        val body = JSONObject().apply {
+            put("name", name.trim())
+            put("enabled", true)
+            put("is_default", isDefault)
+            put("api_base", apiBase.trim())
+            if (botToken.isNotBlank()) put("bot_token", botToken.trim())
+            put("chat_id", chatId.trim())
+            put("message_thread_id", messageThreadId)
+            put("local_path_enabled", localPathEnabled)
+            put("local_path_maps", mapsArr)
+            put("max_segment_mb", maxSegmentMb)
+            put("transcode_mode", transcodeMode)
+            put("image_dual_send", imageDualSend)
+            put("dedup_enabled", dedupEnabled)
+            put("silent_send", silentSend)
+            put("default_local_action", defaultLocalAction)
+        }
+        val req = if (existingId.isNullOrEmpty()) {
+            authBuilder(baseUrl, "/api/tg/profiles", token)
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+        } else {
+            authBuilder(baseUrl, "/api/tg/profiles/${enc(existingId)}", token)
+                .patch(body.toString().toRequestBody(jsonMediaType))
+                .build()
+        }
+        parseTGProfile(executeJson(req))
+    }
+
+    suspend fun deleteTGProfile(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/tg/profiles/${enc(id)}", token).delete().build())
+    }
+
+    suspend fun testTGProfile(baseUrl: String, token: String, id: String): String = withContext(Dispatchers.IO) {
+        val obj = executeJson(
+            authBuilder(baseUrl, "/api/tg/profiles/${enc(id)}/test", token)
+                .post("{}".toRequestBody(jsonMediaType))
+                .build(),
+        )
+        obj.optString("message", "连通正常")
+    }
+
+    suspend fun listTGJobs(baseUrl: String, token: String): List<TGJobItem> = withContext(Dispatchers.IO) {
+        val obj = executeJson(authBuilder(baseUrl, "/api/tg/jobs?limit=150", token).get().build())
+        val arr = obj.optJSONArray("jobs") ?: JSONArray()
+        (0 until arr.length()).map { i -> parseTGJob(arr.getJSONObject(i)) }
+    }
+
+    suspend fun createTGJobs(
+        baseUrl: String,
+        token: String,
+        profileId: String,
+        rootId: String,
+        paths: List<String>,
+        messageThreadId: Long? = null,
+        caption: String = "",
+        localAction: String = "keep",
+        forcePush: Boolean = false,
+    ): Int = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            if (profileId.isNotEmpty()) put("profile_id", profileId)
+            put("root_id", rootId)
+            put("paths", JSONArray(paths))
+            if (messageThreadId != null) put("message_thread_id", messageThreadId)
+            if (caption.isNotBlank()) put("caption", caption.trim())
+            put("local_action", localAction)
+            put("force_push", forcePush)
+        }
+        val obj = executeJson(
+            authBuilder(baseUrl, "/api/tg/jobs", token)
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build(),
+        )
+        obj.optInt("count", 1)
+    }
+
+    suspend fun retryTGJob(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/tg/jobs/${enc(id)}/retry", token).post("{}".toRequestBody(jsonMediaType)).build())
+    }
+
+    suspend fun cancelTGJob(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/tg/jobs/${enc(id)}/cancel", token).post("{}".toRequestBody(jsonMediaType)).build())
+    }
+
+    suspend fun deleteTGJob(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/tg/jobs/${enc(id)}", token).delete().build())
+    }
+
+    suspend fun clearTGJobs(baseUrl: String, token: String) = withContext(Dispatchers.IO) {
+        executeJson(authBuilder(baseUrl, "/api/tg/jobs/clear", token).post("{}".toRequestBody(jsonMediaType)).build())
+    }
+
+    private fun parseTGProfile(o: JSONObject): TGProfileItem {
+        val mArr = o.optJSONArray("local_path_maps") ?: JSONArray()
+        val maps = (0 until mArr.length()).map { i ->
+            val m = mArr.getJSONObject(i)
+            TGPathMappingItem(
+                dropDockPrefix = m.optString("dropdock_prefix"),
+                botApiPrefix = m.optString("botapi_prefix"),
+            )
+        }
+        return TGProfileItem(
+            id = o.getString("id"),
+            name = o.optString("name"),
+            enabled = o.optBoolean("enabled", true),
+            isDefault = o.optBoolean("is_default", false),
+            apiBase = o.optString("api_base", "https://api.telegram.org"),
+            hasBotToken = o.optBoolean("has_bot_token"),
+            botTokenMask = o.optString("bot_token_mask"),
+            chatId = o.optString("chat_id"),
+            messageThreadId = o.optLong("message_thread_id"),
+            localPathEnabled = o.optBoolean("local_path_enabled"),
+            localPathMaps = maps,
+            maxSegmentMb = o.optInt("max_segment_mb", 1800),
+            transcodeMode = o.optString("transcode_mode", "smart"),
+            imageDualSend = o.optBoolean("image_dual_send", true),
+            captionTemplate = o.optString("caption_template", "{name}"),
+            dedupEnabled = o.optBoolean("dedup_enabled", true),
+            defaultLocalAction = o.optString("default_local_action", "keep"),
+            silentSend = o.optBoolean("silent_send"),
+            lastStatus = o.optString("last_status", "untested"),
+            lastError = o.optString("last_error"),
+        )
+    }
+
+    private fun parseTGJob(o: JSONObject): TGJobItem = TGJobItem(
+        id = o.getString("id"),
+        profileId = o.optString("profile_id"),
+        profileName = o.optString("profile_name"),
+        chatId = o.optString("chat_id"),
+        messageThreadId = o.optLong("message_thread_id"),
+        sourceType = o.optString("source_type", "manual"),
+        rootId = o.optString("root_id"),
+        localRelPath = o.optString("local_rel_path"),
+        sourceName = o.optString("source_name"),
+        fileSize = o.optLong("file_size"),
+        status = o.optString("status", "queued"),
+        stageMessage = o.optString("stage_message"),
+        progress = o.optDouble("progress", 0.0),
+        speedBps = o.optLong("speed_bps"),
+        totalParts = o.optInt("total_parts"),
+        sentParts = o.optInt("sent_parts"),
+        skipReason = o.optString("skip_reason"),
         errorMessage = o.optString("error_message"),
     )
 }

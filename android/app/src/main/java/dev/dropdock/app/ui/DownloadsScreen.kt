@@ -18,6 +18,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +59,7 @@ import dev.dropdock.app.model.DownloadTaskItem
 import dev.dropdock.app.model.OpenListProfileItem
 import dev.dropdock.app.model.ServerNode
 import dev.dropdock.app.model.StorageRoot
+import dev.dropdock.app.model.TGProfileItem
 import dev.dropdock.app.net.DropDockApi
 import dev.dropdock.app.util.Formatters
 import kotlinx.coroutines.launch
@@ -66,6 +69,7 @@ fun DownloadsScreen(
     activeNode: ServerNode?,
     roots: List<StorageRoot>,
     openListProfiles: List<OpenListProfileItem>,
+    tgProfiles: List<TGProfileItem>,
     tasks: List<DownloadTaskItem>,
     loading: Boolean,
     error: String?,
@@ -82,6 +86,8 @@ fun DownloadsScreen(
     onResume: (String) -> Unit,
     onRetry: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onPreviewCompleted: (rootId: String, relPath: String, filename: String, size: Long) -> Unit,
+    onPushToTG: (rootId: String, relPath: String) -> Unit,
     onTransferToCloud: (rootId: String, relPath: String) -> Unit,
 ) {
     val colors = dkColors()
@@ -104,6 +110,10 @@ fun DownloadsScreen(
         mutableStateOf(openListProfiles.firstOrNull { it.enabled }?.id.orEmpty())
     }
     var cloudTargetDir by remember { mutableStateOf("") }
+    var autoTgMode by remember { mutableStateOf("default") } // default | enabled | disabled
+    var selectedTgProfileId by remember(tgProfiles) {
+        mutableStateOf((tgProfiles.firstOrNull { it.enabled && it.isDefault } ?: tgProfiles.firstOrNull { it.enabled })?.id.orEmpty())
+    }
     var sheetError by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
 
@@ -239,6 +249,16 @@ fun DownloadsScreen(
                             onResume = { onResume(task.id) },
                             onRetry = { onRetry(task.id) },
                             onDelete = { onDelete(task.id) },
+                            onPreview = {
+                                if (task.relativePath.isNotEmpty()) {
+                                    onPreviewCompleted(task.rootId, task.relativePath, task.filename, task.totalSize)
+                                }
+                            },
+                            onPushToTG = {
+                                if (task.relativePath.isNotEmpty()) {
+                                    onPushToTG(task.rootId, task.relativePath)
+                                }
+                            },
                             onTransferToCloud = {
                                 if (task.relativePath.isNotEmpty()) {
                                     onTransferToCloud(task.rootId, task.relativePath)
@@ -313,6 +333,8 @@ fun DownloadsScreen(
                                 autoCloudMode = autoCloudMode,
                                 cloudProfileId = selectedCloudProfileId,
                                 cloudTargetDir = cloudTargetDir,
+                                autoTgMode = autoTgMode,
+                                tgProfileId = selectedTgProfileId,
                             )
                         }.onSuccess {
                             showCreateSheet = false
@@ -420,6 +442,29 @@ fun DownloadsScreen(
             )
         }
 
+        Spacer(Modifier.height(DkSpacing.sm))
+        DkText("下载完自动推送 Telegram", style = DkTextStyle.Caption, color = colors.onSurfaceVariant)
+        Spacer(Modifier.height(DkSpacing.xs))
+        val tgModeOptions = listOf("default" to "跟随全局", "enabled" to "强制推 TG", "disabled" to "不推 TG")
+        DkSegmented(
+            options = tgModeOptions,
+            selected = tgModeOptions.firstOrNull { it.first == autoTgMode } ?: tgModeOptions.first(),
+            onSelect = { autoTgMode = it.first },
+            label = { it.second },
+        )
+        if (autoTgMode == "enabled") {
+            val enabledTg = tgProfiles.filter { it.enabled }
+            if (enabledTg.isNotEmpty()) {
+                Spacer(Modifier.height(DkSpacing.xs))
+                DkChipGroup(
+                    options = enabledTg,
+                    selected = enabledTg.firstOrNull { it.id == selectedTgProfileId } ?: enabledTg.first(),
+                    onSelect = { selectedTgProfileId = it.id },
+                    label = { it.name },
+                )
+            }
+        }
+
         if (!sheetError.isNullOrBlank()) {
             Spacer(Modifier.height(DkSpacing.xs))
             DkText(sheetError.orEmpty(), style = DkTextStyle.Caption, color = colors.error)
@@ -434,6 +479,8 @@ private fun DownloadTaskCardRow(
     onResume: () -> Unit,
     onRetry: () -> Unit,
     onDelete: () -> Unit,
+    onPreview: () -> Unit,
+    onPushToTG: () -> Unit,
     onTransferToCloud: () -> Unit,
 ) {
     val colors = dkColors()
@@ -483,6 +530,8 @@ private fun DownloadTaskCardRow(
             } else if (task.status == "failed" || task.status == "canceled") {
                 DkIconButton(Icons.Rounded.Refresh, "重试", onClick = onRetry, tint = colors.primary)
             } else if (task.status == "completed" && task.relativePath.isNotEmpty()) {
+                DkIconButton(Icons.Rounded.Visibility, "在线预览", onClick = onPreview, tint = colors.onBackground)
+                DkIconButton(Icons.Rounded.Send, "推送到 TG", onClick = onPushToTG, tint = colors.primary)
                 DkIconButton(Icons.Rounded.CloudUpload, "转存到 OpenList", onClick = onTransferToCloud, tint = colors.primary)
             }
             DkIconButton(Icons.Rounded.Delete, "删除", onClick = onDelete, tint = colors.onSurfaceVariant)

@@ -49,3 +49,10 @@
 | 编号 | 问题与实操证据 | 优化建议 | 优先级 |
 |---|---|---|---|
 | **DK-08** | **`api.json` 缺少公开数据类/枚举定义**：当前 `api.json` 只包含 `functions` 与 `tokens`，缺少 `DkNavItem`、`DkThemeConfig`、`DkUiMode`、`DkColorMode`、`DkPaletteStyle`、`DkCardPress`、`DkButtonVariant` 和 `DkColors` 属性表（导致未克隆源码前容易漏掉 `positive*` 等已有属性或写错枚举值）。 | 在 `scripts/verify.py` 导出 `api.json` 时增补 `"types"` 区块，列出所有公开枚举、数据类字段与默认值，让仅安装技能的场景也能写出零编译错误代码。 | **中** |
+
+### E. 真机实测视觉缺陷修复（v0.3.0 新增反馈）
+
+| 编号 | 问题与实操证据 | 优化建议 | 优先级 |
+|---|---|---|---|
+| **DK-12** | **`DkScreen` 顶栏 `actions` 槽位使用了 `Box` 而非 `Row`，导致多图标重叠**：在 [DkShell.kt](file:///c:/projects/上传工具/android/components/src/main/java/dev/daji/designkit/ui/DkShell.kt#L210-L214) 中，`actions()` 被包在 `Box` 中；凡是传入 >=2 个 `DkIconButton` 的页面（如 DropDock 离线下载页的刷新+`+`、文件页的节点+刷新+更多），所有按钮都会叠在同一个像素坐标上无法区分与点击。 | 将 `DkShell.kt` 中的 `actions` 容器改为 `Row(verticalAlignment = Alignment.CenterVertically)`（或把 `actions` 类型升级为 `@Composable RowScope.() -> Unit`），确保多操作按钮天然横向排布。DropDock 已在本地 `:components` 修复。 | **高** |
+| **DK-13** | **`DkFilterChip` 在 Miuix 浅色模式下选中态对比度过低，观感类似禁用态**：在 [DkChoices.kt](file:///c:/projects/上传工具/android/components/src/main/java/dev/daji/designkit/ui/DkChoices.kt#L88-L112) 中，选中态使用 `colors.secondaryContainer` 与 `colors.onSecondaryContainer`，在 Miuix 浅色配色下表现为浅灰底配浅灰字，比未选中项（黑字）更暗淡。 | 选中态改为主题主色低透明底 + 主色前景 + 轻描边（`primary.copy(alpha = 0.14f/0.24f)` + `primary` 文字与勾选图标 + `primary.copy(alpha = 0.45f)` 细边框），确保在 Miuix 与 Material 3 明暗四套配色下均有清晰活跃态。DropDock 已在本地 `:components` 修复。 | **高** |

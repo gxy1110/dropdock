@@ -72,6 +72,8 @@ type Task struct {
 	AutoCloudMode     string            `json:"auto_cloud_mode,omitempty"` // default, enabled, disabled
 	CloudProfileID    string            `json:"cloud_profile_id,omitempty"`
 	CloudTargetDir    string            `json:"cloud_target_dir,omitempty"`
+	AutoTGMode        string            `json:"auto_tg_mode,omitempty"` // default, enabled, disabled
+	TGProfileID       string            `json:"tg_profile_id,omitempty"`
 	ErrorMessage      string            `json:"error_message,omitempty"`
 	CreatedAt         time.Time         `json:"created_at"`
 	UpdatedAt         time.Time         `json:"updated_at"`
@@ -163,6 +165,8 @@ type CreateTaskRequest struct {
 	AutoCloudMode    string            `json:"auto_cloud_mode,omitempty"` // default, enabled, disabled
 	CloudProfileID   string            `json:"cloud_profile_id,omitempty"`
 	CloudTargetDir   string            `json:"cloud_target_dir,omitempty"`
+	AutoTGMode       string            `json:"auto_tg_mode,omitempty"` // default, enabled, disabled
+	TGProfileID      string            `json:"tg_profile_id,omitempty"`
 }
 
 type BatchCreateRequest struct {
@@ -179,6 +183,8 @@ type BatchCreateRequest struct {
 	AutoCloudMode    string            `json:"auto_cloud_mode,omitempty"`
 	CloudProfileID   string            `json:"cloud_profile_id,omitempty"`
 	CloudTargetDir   string            `json:"cloud_target_dir,omitempty"`
+	AutoTGMode       string            `json:"auto_tg_mode,omitempty"`
+	TGProfileID      string            `json:"tg_profile_id,omitempty"`
 }
 
 // Settings holds offline download, notification, and OpenList auto-transfer global preferences.
@@ -224,34 +230,46 @@ type Settings struct {
 	AutoCloudDownloadKeepSub bool  `json:"auto_cloud_download_keep_subdir"`
 	AutoCloudDownloadAction string `json:"auto_cloud_download_local_action"` // keep, trash, delete
 	AutoCloudDownloadConf   string `json:"auto_cloud_download_conflict"`     // skip, overwrite, rename
+
+	// Telegram global auto-push & concurrency rules
+	TGMaxTranscode       int    `json:"tg_max_transcode"` // 1..4, default 1
+	AutoTGUpload         bool   `json:"auto_tg_upload"`
+	AutoTGUploadProf     string `json:"auto_tg_upload_profile_id"`
+	AutoTGUploadAction   string `json:"auto_tg_upload_local_action"` // keep, trash, delete
+	AutoTGDownload       bool   `json:"auto_tg_download"`
+	AutoTGDownloadProf   string `json:"auto_tg_download_profile_id"`
+	AutoTGDownloadAction string `json:"auto_tg_download_local_action"` // keep, trash, delete
 }
 
 func DefaultSettings() Settings {
 	return Settings{
-		DefaultDownloadRoot:     "downloads",
-		MaxConcurrentTasks:      3,
-		DefaultThreads:          8,
-		GlobalSpeedLimit:        0,
-		ProxyURL:                "",
-		DefaultUserAgent:        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
-		SmartCategorize:         true,
-		DuplicatePolicy:         DuplicateRename,
-		DefaultStreamFormat:     "mp4",
-		AllowSkipBadSegs:        true,
-		MaxBadSegRatio:          0.05,
-		MaxRetries:              4,
-		MinFreeSpaceMB:          256,
-		NotifyOnComplete:        true,
-		NotifyOnFail:            true,
-		NotifyOnCloudComplete:   true,
-		NotifyOnCloudFail:       true,
-		OpenListMaxConcurrent:   2,
-		AutoCloudUploadKeepSub:  true,
-		AutoCloudUploadAction:   "keep",
-		AutoCloudUploadConf:     "skip",
+		DefaultDownloadRoot:      "downloads",
+		MaxConcurrentTasks:       3,
+		DefaultThreads:           8,
+		GlobalSpeedLimit:         0,
+		ProxyURL:                 "",
+		DefaultUserAgent:         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+		SmartCategorize:          true,
+		DuplicatePolicy:          DuplicateRename,
+		DefaultStreamFormat:      "mp4",
+		AllowSkipBadSegs:         true,
+		MaxBadSegRatio:           0.05,
+		MaxRetries:               4,
+		MinFreeSpaceMB:           256,
+		NotifyOnComplete:         true,
+		NotifyOnFail:             true,
+		NotifyOnCloudComplete:    true,
+		NotifyOnCloudFail:        true,
+		OpenListMaxConcurrent:    2,
+		AutoCloudUploadKeepSub:   true,
+		AutoCloudUploadAction:    "keep",
+		AutoCloudUploadConf:      "skip",
 		AutoCloudDownloadKeepSub: true,
-		AutoCloudDownloadAction: "keep",
-		AutoCloudDownloadConf:   "skip",
+		AutoCloudDownloadAction:  "keep",
+		AutoCloudDownloadConf:    "skip",
+		TGMaxTranscode:           1,
+		AutoTGUploadAction:       "keep",
+		AutoTGDownloadAction:     "keep",
 	}
 }
 
@@ -378,4 +396,111 @@ type CreateOpenListJobRequest struct {
 	TransferMode   string   `json:"transfer_mode,omitempty"`   // auto | copy | put
 	ConflictPolicy string   `json:"conflict_policy,omitempty"` // skip | overwrite | rename
 	LocalAction    string   `json:"local_action,omitempty"`    // keep | trash | delete
+}
+
+// ---------- Telegram Push Engine Models ----------
+
+type TGPathMapping struct {
+	DropDockPrefix string `json:"dropdock_prefix"`
+	BotAPIPrefix   string `json:"botapi_prefix"`
+}
+
+type TGProfile struct {
+	ID                 string          `json:"id"`
+	Name               string          `json:"name"`
+	Enabled            bool            `json:"enabled"`
+	IsDefault          bool            `json:"is_default"`
+	APIBase            string          `json:"api_base"`
+	BotToken           string          `json:"bot_token,omitempty"` // write-only on create/update
+	HasBotToken        bool            `json:"has_bot_token"`
+	BotTokenMask       string          `json:"bot_token_mask,omitempty"`
+	ChatID             string          `json:"chat_id"`
+	MessageThreadID    int64           `json:"message_thread_id"`
+	LocalPathEnabled   bool            `json:"local_path_enabled"`
+	LocalPathMaps      []TGPathMapping `json:"local_path_maps"`
+	MaxSegmentMB       int             `json:"max_segment_mb"`
+	TranscodeMode      string          `json:"transcode_mode"` // smart | remux_only | none
+	ImageDualSend      bool            `json:"image_dual_send"`
+	CaptionTemplate    string          `json:"caption_template"`
+	DedupEnabled       bool            `json:"dedup_enabled"`
+	DefaultLocalAction string          `json:"default_local_action"` // keep | trash | delete
+	SilentSend         bool            `json:"silent_send"`
+	LastStatus         string          `json:"last_status"` // untested | ok | error
+	LastError          string          `json:"last_error,omitempty"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+}
+
+type TGJobStatus string
+
+const (
+	TGStatusQueued      TGJobStatus = "queued"
+	TGStatusProbing     TGJobStatus = "probing"
+	TGStatusTranscoding TGJobStatus = "transcoding"
+	TGStatusSplitting   TGJobStatus = "splitting"
+	TGStatusUploading   TGJobStatus = "uploading"
+	TGStatusCompleted   TGJobStatus = "completed"
+	TGStatusSkipped     TGJobStatus = "skipped"
+	TGStatusFailed      TGJobStatus = "failed"
+	TGStatusCanceled    TGJobStatus = "canceled"
+)
+
+type TGJob struct {
+	ID              string      `json:"id"`
+	ProfileID       string      `json:"profile_id"`
+	ProfileName     string      `json:"profile_name,omitempty"`
+	ChatID          string      `json:"chat_id,omitempty"`
+	MessageThreadID int64       `json:"message_thread_id,omitempty"`
+	SourceType      string      `json:"source_type"` // manual | auto_upload | auto_download
+	SourceRefID     string      `json:"source_ref_id,omitempty"`
+	RootID          string      `json:"root_id"`
+	LocalRelPath    string      `json:"local_rel_path"`
+	SourceName      string      `json:"source_name"`
+	FileSize        int64       `json:"file_size"`
+	FileFingerprint string      `json:"file_fingerprint,omitempty"`
+	Caption         string      `json:"caption,omitempty"`
+	LocalAction     string      `json:"local_action"` // keep | trash | delete
+	ForcePush       bool        `json:"force_push,omitempty"`
+	Status          TGJobStatus `json:"status"`
+	StageMessage    string      `json:"stage_message,omitempty"`
+	Progress        float64     `json:"progress"`
+	UploadedBytes   int64       `json:"uploaded_bytes"`
+	TotalBytes      int64       `json:"total_bytes"`
+	SpeedBps        int64       `json:"speed_bps"`
+	TotalParts      int         `json:"total_parts"`
+	SentParts       int         `json:"sent_parts"`
+	SentMessageIDs  []int64     `json:"sent_message_ids,omitempty"`
+	SkipReason      string      `json:"skip_reason,omitempty"`
+	ErrorMessage    string      `json:"error_message,omitempty"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+	CompletedAt     *time.Time  `json:"completed_at,omitempty"`
+}
+
+type CreateTGJobRequest struct {
+	ProfileID       string   `json:"profile_id"`
+	RootID          string   `json:"root_id"`
+	Paths           []string `json:"paths"`
+	MessageThreadID *int64   `json:"message_thread_id,omitempty"`
+	Caption         string   `json:"caption,omitempty"`
+	LocalAction     string   `json:"local_action,omitempty"` // keep | trash | delete
+	ForcePush       bool     `json:"force_push,omitempty"`
+}
+
+// ---------- File Preview Metadata ----------
+
+type PreviewMeta struct {
+	Kind            string  `json:"kind"` // image | video | audio | pdf | markdown | text | unsupported
+	Name            string  `json:"name"`
+	Ext             string  `json:"ext"`
+	Mime            string  `json:"mime"`
+	Size            int64   `json:"size"`
+	BrowserPlayable bool    `json:"browser_playable"`
+	NeedsTranscode  bool    `json:"needs_transcode"`
+	CanTranscode    bool    `json:"can_transcode"`
+	DurationSec     float64 `json:"duration_sec,omitempty"`
+	Width           int     `json:"width,omitempty"`
+	Height          int     `json:"height,omitempty"`
+	VideoCodec      string  `json:"video_codec,omitempty"`
+	AudioCodec      string  `json:"audio_codec,omitempty"`
+	TextMaxBytes    int64   `json:"text_max_bytes,omitempty"`
 }

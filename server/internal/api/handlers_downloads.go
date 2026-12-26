@@ -94,6 +94,8 @@ func (s *Server) handleBatchCreateDownload(w http.ResponseWriter, r *http.Reques
 			AutoCloudMode:    req.AutoCloudMode,
 			CloudProfileID:   req.CloudProfileID,
 			CloudTargetDir:   req.CloudTargetDir,
+			AutoTGMode:       req.AutoTGMode,
+			TGProfileID:      req.TGProfileID,
 		})
 		if err != nil {
 			failed = append(failed, u+": "+err.Error())

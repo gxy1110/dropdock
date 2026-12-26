@@ -42,6 +42,15 @@ func (d *DB) GetDownloadSettings() (model.Settings, error) {
 	if def.AutoCloudDownloadConf == "" {
 		def.AutoCloudDownloadConf = "skip"
 	}
+	if def.TGMaxTranscode < 1 {
+		def.TGMaxTranscode = 1
+	}
+	if def.AutoTGUploadAction == "" {
+		def.AutoTGUploadAction = "keep"
+	}
+	if def.AutoTGDownloadAction == "" {
+		def.AutoTGDownloadAction = "keep"
+	}
 	return def, nil
 }
 
@@ -78,6 +87,18 @@ func (d *DB) SaveDownloadSettings(st model.Settings) error {
 	if copySt.OpenListMaxConcurrent > 8 {
 		copySt.OpenListMaxConcurrent = 8
 	}
+	if copySt.TGMaxTranscode < 1 {
+		copySt.TGMaxTranscode = 1
+	}
+	if copySt.TGMaxTranscode > 4 {
+		copySt.TGMaxTranscode = 4
+	}
+	if copySt.AutoTGUploadAction == "" {
+		copySt.AutoTGUploadAction = "keep"
+	}
+	if copySt.AutoTGDownloadAction == "" {
+		copySt.AutoTGDownloadAction = "keep"
+	}
 	raw, err := json.Marshal(copySt)
 	if err != nil {
 		return err
@@ -100,6 +121,9 @@ func (d *DB) CreateDownloadTask(t *model.Task) error {
 	if t.AutoCloudMode == "" {
 		t.AutoCloudMode = "default"
 	}
+	if t.AutoTGMode == "" {
+		t.AutoTGMode = "default"
+	}
 
 	_, err := d.SQL.Exec(`
 		INSERT INTO download_tasks (
@@ -110,8 +134,9 @@ func (d *DB) CreateDownloadTask(t *model.Task) error {
 			selected_variant, selected_audio, ytdlp_format, allow_skip_bad_segs,
 			total_segments, completed_segments, failed_segments, cleaned_segments,
 			auto_cloud_mode, cloud_profile_id, cloud_target_dir,
+			auto_tg_mode, tg_profile_id,
 			error_message, created_at, updated_at, completed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.URL, t.FinalURL, string(t.Engine), string(t.Status), t.RootID, t.Filename, t.OriginalFilename,
 		t.SaveDir, t.OutputPath, t.RelativePath, t.Category, t.MimeType, t.DetectedExt,
 		t.DetectionSource, t.TotalSize, t.DownloadedSize, boolToInt(t.SupportsRange), t.Threads,
@@ -119,6 +144,7 @@ func (d *DB) CreateDownloadTask(t *model.Task) error {
 		t.SelectedVariant, t.SelectedAudio, t.YTDLPFormat, boolToInt(t.AllowSkipBadSegs),
 		t.TotalSegments, t.CompletedSegments, t.FailedSegments, t.CleanedSegments,
 		t.AutoCloudMode, t.CloudProfileID, t.CloudTargetDir,
+		t.AutoTGMode, t.TGProfileID,
 		t.ErrorMessage, t.CreatedAt, t.UpdatedAt, t.CompletedAt,
 	)
 	return err
@@ -140,7 +166,7 @@ func (d *DB) UpdateDownloadTask(t *model.Task) error {
 			insecure_tls=?, output_format=?, selected_variant=?, selected_audio=?,
 			ytdlp_format=?, allow_skip_bad_segs=?, total_segments=?, completed_segments=?,
 			failed_segments=?, cleaned_segments=?, auto_cloud_mode=?, cloud_profile_id=?,
-			cloud_target_dir=?, error_message=?, updated_at=?, completed_at=?
+			cloud_target_dir=?, auto_tg_mode=?, tg_profile_id=?, error_message=?, updated_at=?, completed_at=?
 		WHERE id=?`,
 		t.FinalURL, string(t.Engine), string(t.Status), t.RootID, t.Filename, t.OriginalFilename,
 		t.SaveDir, t.OutputPath, t.RelativePath, t.Category, t.MimeType,
@@ -149,7 +175,7 @@ func (d *DB) UpdateDownloadTask(t *model.Task) error {
 		boolToInt(t.InsecureTLS), t.OutputFormat, t.SelectedVariant, t.SelectedAudio,
 		t.YTDLPFormat, boolToInt(t.AllowSkipBadSegs), t.TotalSegments, t.CompletedSegments,
 		t.FailedSegments, t.CleanedSegments, t.AutoCloudMode, t.CloudProfileID,
-		t.CloudTargetDir, t.ErrorMessage, t.UpdatedAt, t.CompletedAt,
+		t.CloudTargetDir, t.AutoTGMode, t.TGProfileID, t.ErrorMessage, t.UpdatedAt, t.CompletedAt,
 		t.ID,
 	)
 	return err
@@ -164,6 +190,7 @@ func (d *DB) GetDownloadTask(id string) (*model.Task, error) {
 			selected_variant, selected_audio, ytdlp_format, allow_skip_bad_segs,
 			total_segments, completed_segments, failed_segments, cleaned_segments,
 			auto_cloud_mode, cloud_profile_id, cloud_target_dir,
+			auto_tg_mode, tg_profile_id,
 			error_message, created_at, updated_at, completed_at
 		FROM download_tasks WHERE id=?`, id)
 	return scanDownloadTask(row)
@@ -178,6 +205,7 @@ func (d *DB) ListDownloadTasks(status string) ([]*model.Task, error) {
 			selected_variant, selected_audio, ytdlp_format, allow_skip_bad_segs,
 			total_segments, completed_segments, failed_segments, cleaned_segments,
 			auto_cloud_mode, cloud_profile_id, cloud_target_dir,
+			auto_tg_mode, tg_profile_id,
 			error_message, created_at, updated_at, completed_at
 		FROM download_tasks`
 	var rows *sql.Rows
@@ -385,6 +413,7 @@ func scanDownloadTask(r scannable) (*model.Task, error) {
 		&t.SelectedVariant, &t.SelectedAudio, &t.YTDLPFormat, &allowSkip,
 		&t.TotalSegments, &t.CompletedSegments, &t.FailedSegments, &t.CleanedSegments,
 		&t.AutoCloudMode, &t.CloudProfileID, &t.CloudTargetDir,
+		&t.AutoTGMode, &t.TGProfileID,
 		&t.ErrorMessage, &t.CreatedAt, &t.UpdatedAt, &completedAt,
 	)
 	if err != nil {

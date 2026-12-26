@@ -20,6 +20,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { OpenListSettingsPanel } from '../components/OpenListSettingsPanel';
+import { TgSettingsPanel } from '../components/TgSettingsPanel';
 import {
   APIKeyItem,
   AdvancedSettings,
@@ -42,7 +43,7 @@ interface Props {
   onSessionUpdated: (expiresAt: number) => void;
 }
 
-type SettingsTab = 'general' | 'openlist' | 'downloads' | 'notify';
+type SettingsTab = 'general' | 'openlist' | 'tg' | 'downloads' | 'notify';
 
 const TTL_PRESETS = [
   { label: '1 小时', hours: 1 },
@@ -262,6 +263,7 @@ export const SettingsPage: React.FC<Props> = ({
             [
               ['general', '常规与安全', ShieldCheck],
               ['openlist', 'OpenList 云盘', CloudUpload],
+              ['tg', 'Telegram 推送', Send],
               ['downloads', '离线下载与工具', CloudDownload],
               ['notify', '通知与 API Key', Bell],
             ] as const
@@ -518,6 +520,9 @@ export const SettingsPage: React.FC<Props> = ({
       {tab === 'openlist' && (
         <OpenListSettingsPanel lockedRoots={data.locked_roots} adv={adv} onSaveAdv={handleSaveAdv} />
       )}
+
+      {/* TAB 2.5: Telegram Push Targets & Auto-Push Rules */}
+      {tab === 'tg' && <TgSettingsPanel adv={adv} onSaveAdv={handleSaveAdv} />}
 
       {/* TAB 3: Offline Downloads, External Tools & Site Cookies */}
       {tab === 'downloads' && (

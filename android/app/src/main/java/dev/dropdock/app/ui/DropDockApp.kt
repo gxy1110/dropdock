@@ -71,6 +71,8 @@ import dev.dropdock.app.model.OpenListJobItem
 import dev.dropdock.app.model.OpenListProfileItem
 import dev.dropdock.app.model.ServerNode
 import dev.dropdock.app.model.StorageRoot
+import dev.dropdock.app.model.TGJobItem
+import dev.dropdock.app.model.TGProfileItem
 import dev.dropdock.app.model.TransferPrefs
 import dev.dropdock.app.net.ApiHttpException
 import java.io.File
@@ -103,6 +105,13 @@ private sealed interface SecondaryRoute {
     data class ServerEditor(val node: ServerNode?) : SecondaryRoute
     data class NodeLogin(val node: ServerNode, val maxSessionHours: Int) : SecondaryRoute
     data class OpenListManager(val node: ServerNode) : SecondaryRoute
+    data class TelegramManager(val node: ServerNode) : SecondaryRoute
+    data class FilePreview(
+        val node: ServerNode,
+        val rootId: String,
+        val entry: FileEntry,
+        val siblings: List<FileEntry>,
+    ) : SecondaryRoute
     data class ShareLinks(val node: ServerNode) : SecondaryRoute
     data class Trash(val node: ServerNode) : SecondaryRoute
 }
@@ -140,13 +149,17 @@ fun DropDockApp(
     var needsLogin by remember { mutableStateOf(false) }
     var maxSessionHours by remember { mutableStateOf(24) }
 
-    // Offline Downloads & OpenList State
+    // Offline Downloads, OpenList & Telegram State
     var downloadTasks by remember { mutableStateOf<List<DownloadTaskItem>>(emptyList()) }
     var downloadsLoading by remember { mutableStateOf(false) }
     var downloadsError by remember { mutableStateOf<String?>(null) }
     var openListProfiles by remember { mutableStateOf<List<OpenListProfileItem>>(emptyList()) }
     var openListJobs by remember { mutableStateOf<List<OpenListJobItem>>(emptyList()) }
+    var tgProfiles by remember { mutableStateOf<List<TGProfileItem>>(emptyList()) }
+    var tgJobs by remember { mutableStateOf<List<TGJobItem>>(emptyList()) }
     var cloudTransferTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var tgPushTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var requestedTransfersSubTab by remember { mutableStateOf<Int?>(null) }
 
     // Generated Link Result Sheet
     var createdLinkUrl by remember { mutableStateOf<String?>(null) }
@@ -188,11 +201,13 @@ fun DropDockApp(
                 val dl = container.api.listDownloads(node.activeUrl, node.token)
                 val profs = container.api.listOpenListProfiles(node.activeUrl, node.token)
                 val jobs = container.api.listOpenListJobs(node.activeUrl, node.token)
-                Triple(dl, profs, jobs)
-            }.onSuccess { (dl, profs, jobs) ->
+                val tProfs = runCatching { container.api.listTGProfiles(node.activeUrl, node.token) }.getOrDefault(emptyList())
+                val tJobs = runCatching { container.api.listTGJobs(node.activeUrl, node.token) }.getOrDefault(emptyList())
                 downloadTasks = dl
                 openListProfiles = profs
                 openListJobs = jobs
+                tgProfiles = tProfs
+                tgJobs = tJobs
             }.onFailure { err ->
                 if (err is ApiHttpException && err.statusCode == 401) {
                     needsLogin = true
@@ -289,7 +304,9 @@ fun DropDockApp(
             delay(3000)
             val onLiveTab = pagerState.currentPage == RootTab.Downloads.ordinal ||
                 pagerState.currentPage == RootTab.Transfers.ordinal
-            val hasLiveWork = downloadTasks.any { it.isRunning } || openListJobs.any { it.isActive }
+            val hasLiveWork = downloadTasks.any { it.isRunning } ||
+                openListJobs.any { it.isActive } ||
+                tgJobs.any { it.isActive }
             if (onLiveTab && activeNode != null && !needsLogin && (hasLiveWork || pagerState.currentPage == RootTab.Downloads.ordinal)) {
                 refreshDownloadsAndCloud(silent = true)
             }
@@ -413,6 +430,42 @@ fun DropDockApp(
                             },
                         )
 
+                        is SecondaryRoute.TelegramManager -> TelegramManagerScreen(
+                            node = sec.node,
+                            api = container.api,
+                            onBack = {
+                                secondary = null
+                                refreshDownloadsAndCloud(silent = true)
+                            },
+                        )
+
+                        is SecondaryRoute.FilePreview -> FilePreviewScreen(
+                            node = sec.node,
+                            rootId = sec.rootId,
+                            initialEntry = sec.entry,
+                            siblingEntries = sec.siblings,
+                            api = container.api,
+                            onBack = { secondary = null },
+                            onDownloadEntry = { entry ->
+                                scope.launch {
+                                    Toast.makeText(context, "开始下载 ${entry.name}…", Toast.LENGTH_SHORT).show()
+                                    runCatching {
+                                        downloadToPublicDownloads(context, container, sec.node, sec.rootId, entry)
+                                    }.onSuccess {
+                                        Toast.makeText(context, "已保存至 Downloads/${entry.name}", Toast.LENGTH_LONG).show()
+                                    }.onFailure {
+                                        Toast.makeText(context, "下载失败：${it.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            onPushTG = { rid, rel ->
+                                tgPushTarget = rid to listOf(rel)
+                            },
+                            onTransferCloud = { rid, rel ->
+                                cloudTransferTarget = rid to listOf(rel)
+                            },
+                        )
+
                         is SecondaryRoute.ShareLinks -> ShareLinksScreen(
                             node = sec.node,
                             api = container.api,
@@ -442,6 +495,9 @@ fun DropDockApp(
                             RootTab.Transfers -> TransfersScreen(
                                 tasks = tasks,
                                 cloudJobs = openListJobs,
+                                tgJobs = tgJobs,
+                                requestedSubTab = requestedTransfersSubTab,
+                                onConsumeSubTab = { requestedTransfersSubTab = null },
                                 activeNode = activeNode,
                                 listState = listStates[page],
                                 chromeState = tabChrome[page].takeUnless { rail },
@@ -482,6 +538,35 @@ fun DropDockApp(
                                             .onSuccess { refreshDownloadsAndCloud(silent = true) }
                                     }
                                 },
+                                onRefreshTGJobs = { refreshDownloadsAndCloud(silent = false) },
+                                onRetryTGJob = { id ->
+                                    val n = activeNode ?: return@TransfersScreen
+                                    scope.launch {
+                                        runCatching { container.api.retryTGJob(n.activeUrl, n.token, id) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onCancelTGJob = { id ->
+                                    val n = activeNode ?: return@TransfersScreen
+                                    scope.launch {
+                                        runCatching { container.api.cancelTGJob(n.activeUrl, n.token, id) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onDeleteTGJob = { id ->
+                                    val n = activeNode ?: return@TransfersScreen
+                                    scope.launch {
+                                        runCatching { container.api.deleteTGJob(n.activeUrl, n.token, id) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
+                                onClearTGJobs = {
+                                    val n = activeNode ?: return@TransfersScreen
+                                    scope.launch {
+                                        runCatching { container.api.clearTGJobs(n.activeUrl, n.token) }
+                                            .onSuccess { refreshDownloadsAndCloud(silent = true) }
+                                    }
+                                },
                                 onAddNode = { secondary = SecondaryRoute.ServerEditor(null) },
                             )
 
@@ -489,6 +574,7 @@ fun DropDockApp(
                                 activeNode = activeNode,
                                 roots = roots,
                                 openListProfiles = openListProfiles,
+                                tgProfiles = tgProfiles,
                                 tasks = downloadTasks,
                                 loading = downloadsLoading,
                                 error = downloadsError,
@@ -530,6 +616,14 @@ fun DropDockApp(
                                         runCatching { container.api.deleteDownload(n.activeUrl, n.token, id, false) }
                                             .onSuccess { refreshDownloadsAndCloud(silent = true) }
                                     }
+                                },
+                                onPreviewCompleted = { rid, rel, name, size ->
+                                    val n = activeNode ?: return@DownloadsScreen
+                                    val fe = FileEntry(name = name, path = rel, isDir = false, size = size, mtime = 0L)
+                                    secondary = SecondaryRoute.FilePreview(n, rid, fe, listOf(fe))
+                                },
+                                onPushToTG = { rid, rel ->
+                                    tgPushTarget = rid to listOf(rel)
                                 },
                                 onTransferToCloud = { rid, rel ->
                                     cloudTransferTarget = rid to listOf(rel)
@@ -581,10 +675,10 @@ fun DropDockApp(
                                             .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
                                     }
                                 },
-                                onDeleteEntry = { entry ->
+                                onDeleteEntries = { paths ->
                                     val node = activeNode ?: return@FilesScreen
                                     scope.launch {
-                                        runCatching { container.api.deleteFiles(node.activeUrl, node.token, activeRootId, listOf(entry.path)) }
+                                        runCatching { container.api.deleteFiles(node.activeUrl, node.token, activeRootId, paths) }
                                             .onSuccess { refreshRemote(false) }
                                             .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
                                     }
@@ -602,8 +696,15 @@ fun DropDockApp(
                                         }
                                     }
                                 },
-                                onTransferEntryToCloud = { entry ->
-                                    cloudTransferTarget = activeRootId to listOf(entry.path)
+                                onPreviewEntry = { entry, siblings ->
+                                    val node = activeNode ?: return@FilesScreen
+                                    secondary = SecondaryRoute.FilePreview(node, activeRootId, entry, siblings)
+                                },
+                                onTransferEntriesToCloud = { paths ->
+                                    cloudTransferTarget = activeRootId to paths
+                                },
+                                onPushEntriesToTG = { paths ->
+                                    tgPushTarget = activeRootId to paths
                                 },
                                 onCreateLinkForEntry = { relPath, _, type ->
                                     val node = activeNode ?: return@FilesScreen
@@ -641,6 +742,7 @@ fun DropDockApp(
                                 chromeState = tabChrome[page].takeUnless { rail },
                                 onEditNode = { secondary = SecondaryRoute.ServerEditor(it) },
                                 onOpenOpenList = { activeNode?.let { secondary = SecondaryRoute.OpenListManager(it) } },
+                                onOpenTelegram = { activeNode?.let { secondary = SecondaryRoute.TelegramManager(it) } },
                                 onOpenLinks = { activeNode?.let { secondary = SecondaryRoute.ShareLinks(it) } },
                                 onOpenTrash = { activeNode?.let { secondary = SecondaryRoute.Trash(it) } },
                                 onUpdateTransferPrefs = { transform ->
@@ -685,10 +787,34 @@ fun DropDockApp(
             onSubmitted = { count ->
                 Toast.makeText(context, "已加入 $count 项 OpenList 转存队列", Toast.LENGTH_SHORT).show()
                 refreshDownloadsAndCloud(silent = true)
+                secondary = null
+                requestedTransfersSubTab = 2
                 goToTab(RootTab.Transfers.ordinal)
             },
             onOpenProfileManager = {
                 activeNode?.let { secondary = SecondaryRoute.OpenListManager(it) }
+            },
+        )
+
+        // Telegram Group Push BottomSheet
+        val tt = tgPushTarget
+        TelegramPushSheet(
+            visible = tt != null,
+            onDismiss = { tgPushTarget = null },
+            node = activeNode,
+            rootId = tt?.first.orEmpty(),
+            paths = tt?.second.orEmpty(),
+            profiles = tgProfiles,
+            api = container.api,
+            onSubmitted = { count ->
+                Toast.makeText(context, "已加入 $count 项 Telegram 推送队列", Toast.LENGTH_SHORT).show()
+                refreshDownloadsAndCloud(silent = true)
+                secondary = null
+                requestedTransfersSubTab = 3
+                goToTab(RootTab.Transfers.ordinal)
+            },
+            onOpenProfileManager = {
+                activeNode?.let { secondary = SecondaryRoute.TelegramManager(it) }
             },
         )
 

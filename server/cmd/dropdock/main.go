@@ -19,9 +19,11 @@ import (
 	"dropdock/server/internal/dl"
 	"dropdock/server/internal/fsops"
 	"dropdock/server/internal/links"
+	"dropdock/server/internal/model"
 	"dropdock/server/internal/notify"
 	"dropdock/server/internal/openlist"
 	"dropdock/server/internal/storage"
+	"dropdock/server/internal/tg"
 	"dropdock/server/internal/upload"
 )
 
@@ -84,9 +86,13 @@ func main() {
 	linkSvc := links.NewService(cfg, db)
 	dlMgr := dl.NewManager(cfg, db, notifier, wsHub.Broadcast)
 	olMgr := openlist.NewManager(cfg, db, trashSvc, notifier, wsHub.Broadcast)
-	dlMgr.SetCompletedCallback(olMgr.EnqueueFromDownload)
+	tgMgr := tg.NewManager(cfg, db, trashSvc, dlMgr.FFmpeg(), wsHub.Broadcast)
+	dlMgr.SetCompletedCallback(func(task *model.Task) {
+		olMgr.EnqueueFromDownload(task)
+		tgMgr.EnqueueFromDownload(task)
+	})
 
-	apiServer := api.NewServer(cfg, db, authSvc, trashSvc, uploadMgr, linkSvc, dlMgr, olMgr, notifier, wsHub)
+	apiServer := api.NewServer(cfg, db, authSvc, trashSvc, uploadMgr, linkSvc, dlMgr, olMgr, tgMgr, notifier, wsHub)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Listen,
@@ -158,6 +164,7 @@ func main() {
 	close(stopCleaner)
 	dlMgr.Stop()
 	olMgr.Stop()
+	tgMgr.Stop()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {

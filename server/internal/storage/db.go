@@ -288,6 +288,77 @@ CREATE TABLE IF NOT EXISTS openlist_jobs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_openlist_jobs_status_created ON openlist_jobs(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS tg_profiles (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	is_default INTEGER NOT NULL DEFAULT 0,
+	api_base TEXT NOT NULL DEFAULT 'https://api.telegram.org',
+	bot_token_enc TEXT NOT NULL DEFAULT '',
+	bot_token_mask TEXT NOT NULL DEFAULT '',
+	chat_id TEXT NOT NULL DEFAULT '',
+	message_thread_id INTEGER NOT NULL DEFAULT 0,
+	local_path_enabled INTEGER NOT NULL DEFAULT 0,
+	local_path_maps_json TEXT NOT NULL DEFAULT '[]',
+	max_segment_mb INTEGER NOT NULL DEFAULT 45,
+	transcode_mode TEXT NOT NULL DEFAULT 'smart',
+	image_dual_send INTEGER NOT NULL DEFAULT 1,
+	caption_template TEXT NOT NULL DEFAULT '{name}',
+	dedup_enabled INTEGER NOT NULL DEFAULT 1,
+	default_local_action TEXT NOT NULL DEFAULT 'keep',
+	silent_send INTEGER NOT NULL DEFAULT 0,
+	last_status TEXT NOT NULL DEFAULT 'untested',
+	last_error TEXT NOT NULL DEFAULT '',
+	updated_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tg_jobs (
+	id TEXT PRIMARY KEY,
+	profile_id TEXT NOT NULL,
+	chat_id TEXT NOT NULL DEFAULT '',
+	message_thread_id INTEGER NOT NULL DEFAULT 0,
+	source_type TEXT NOT NULL DEFAULT 'manual',
+	source_ref_id TEXT NOT NULL DEFAULT '',
+	root_id TEXT NOT NULL,
+	local_rel_path TEXT NOT NULL,
+	source_name TEXT NOT NULL,
+	file_size INTEGER NOT NULL DEFAULT 0,
+	file_fingerprint TEXT NOT NULL DEFAULT '',
+	caption TEXT NOT NULL DEFAULT '',
+	local_action TEXT NOT NULL DEFAULT 'keep',
+	force_push INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL DEFAULT 'queued',
+	stage_message TEXT NOT NULL DEFAULT '',
+	progress REAL NOT NULL DEFAULT 0,
+	uploaded_bytes INTEGER NOT NULL DEFAULT 0,
+	total_bytes INTEGER NOT NULL DEFAULT 0,
+	total_parts INTEGER NOT NULL DEFAULT 0,
+	sent_parts INTEGER NOT NULL DEFAULT 0,
+	sent_message_ids_json TEXT NOT NULL DEFAULT '[]',
+	skip_reason TEXT NOT NULL DEFAULT '',
+	error_message TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL,
+	updated_at DATETIME NOT NULL,
+	completed_at DATETIME
+);
+
+CREATE INDEX IF NOT EXISTS idx_tg_jobs_status_created ON tg_jobs(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS tg_push_history (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	profile_id TEXT NOT NULL,
+	chat_id TEXT NOT NULL,
+	message_thread_id INTEGER NOT NULL DEFAULT 0,
+	file_fingerprint TEXT NOT NULL,
+	file_name TEXT NOT NULL,
+	file_size INTEGER NOT NULL,
+	message_ids_json TEXT NOT NULL DEFAULT '[]',
+	pushed_at DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tg_history_dedup
+	ON tg_push_history(profile_id, chat_id, message_thread_id, file_fingerprint);
 `
 	if _, err := d.SQL.Exec(schema); err != nil {
 		return fmt.Errorf("migrate sqlite schema: %w", err)
@@ -298,6 +369,10 @@ CREATE INDEX IF NOT EXISTS idx_openlist_jobs_status_created ON openlist_jobs(sta
 		`ALTER TABLE upload_sessions ADD COLUMN auto_cloud_mode TEXT NOT NULL DEFAULT 'default'`,
 		`ALTER TABLE upload_sessions ADD COLUMN cloud_profile_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE upload_sessions ADD COLUMN cloud_target_dir TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE upload_sessions ADD COLUMN auto_tg_mode TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE upload_sessions ADD COLUMN tg_profile_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE download_tasks ADD COLUMN auto_tg_mode TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE download_tasks ADD COLUMN tg_profile_id TEXT NOT NULL DEFAULT ''`,
 	}
 	for _, stmt := range alters {
 		if _, err := d.SQL.Exec(stmt); err != nil {

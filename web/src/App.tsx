@@ -45,7 +45,7 @@ export const App: React.FC = () => {
   const [maxSessionHours, setMaxSessionHours] = useState(24);
   const [invalidateOnRestart, setInvalidateOnRestart] = useState(true);
   const [activeTab, setActiveTab] = useState<NavTab>('files');
-  const [transfersSubTab, setTransfersSubTab] = useState<'uploads' | 'cloud'>('uploads');
+  const [transfersSubTab, setTransfersSubTab] = useState<'uploads' | 'cloud' | 'tg'>('uploads');
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -298,6 +298,10 @@ export const App: React.FC = () => {
               setTransfersSubTab('cloud');
               setActiveTab('transfers');
             }}
+            onOpenTGTransfers={() => {
+              setTransfersSubTab('tg');
+              setActiveTab('transfers');
+            }}
           />
         )}
         {activeTab === 'downloads' && (
@@ -305,6 +309,10 @@ export const App: React.FC = () => {
             key={`dl-${activeNode?.id || 'web'}`}
             onOpenCloudTransfers={() => {
               setTransfersSubTab('cloud');
+              setActiveTab('transfers');
+            }}
+            onOpenTGTransfers={() => {
+              setTransfersSubTab('tg');
               setActiveTab('transfers');
             }}
           />

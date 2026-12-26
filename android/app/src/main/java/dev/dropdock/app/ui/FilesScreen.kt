@@ -13,29 +13,43 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import dev.daji.designkit.ui.DkBottomSheet
 import dev.daji.designkit.ui.DkButton
 import dev.daji.designkit.ui.DkButtonVariant
 import dev.daji.designkit.ui.DkCard
-import dev.daji.designkit.ui.DkChipGroup
+import dev.daji.designkit.ui.DkCheckbox
 import dev.daji.designkit.ui.DkChromeState
 import dev.daji.designkit.ui.DkDialog
 import dev.daji.designkit.ui.DkEmptyState
@@ -49,6 +63,7 @@ import dev.daji.designkit.ui.DkMenu
 import dev.daji.designkit.ui.DkRow
 import dev.daji.designkit.ui.DkScreen
 import dev.daji.designkit.ui.DkSearchBar
+import dev.daji.designkit.ui.DkSegmented
 import dev.daji.designkit.ui.DkSpacing
 import dev.daji.designkit.ui.DkStatusTag
 import dev.daji.designkit.ui.DkText
@@ -59,6 +74,29 @@ import dev.dropdock.app.model.FileEntry
 import dev.dropdock.app.model.ServerNode
 import dev.dropdock.app.model.StorageRoot
 import dev.dropdock.app.util.Formatters
+
+private fun fileEntryIcon(entry: FileEntry): ImageVector {
+    if (entry.isDir) return Icons.Rounded.Folder
+    val ext = entry.name.substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "heic", "heif", "avif" -> Icons.Rounded.Image
+        "mp4", "m4v", "mkv", "mov", "webm", "avi", "ts", "flv", "wmv", "3gp" -> Icons.Rounded.Movie
+        "mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma" -> Icons.Rounded.MusicNote
+        "pdf" -> Icons.Rounded.PictureAsPdf
+        "md", "txt", "log", "doc", "docx", "csv" -> Icons.Rounded.Description
+        "json", "yaml", "yml", "toml", "xml", "go", "kt", "java", "ts", "tsx", "js", "py", "rs", "sh", "sql", "html", "css" -> Icons.Rounded.Code
+        "zip", "rar", "7z", "tar", "gz", "xz", "bz2" -> Icons.Rounded.FolderZip
+        else -> Icons.Rounded.InsertDriveFile
+    }
+}
+
+private fun compactBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0B"
+    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+    if (gb >= 1.0) return String.format("%.0fG", gb)
+    val mb = bytes / (1024.0 * 1024.0)
+    return String.format("%.0fM", mb)
+}
 
 @Composable
 fun FilesScreen(
@@ -83,9 +121,11 @@ fun FilesScreen(
     onUploadFolderHere: () -> Unit,
     onCreateFolder: (String) -> Unit,
     onRenameEntry: (FileEntry, String) -> Unit,
-    onDeleteEntry: (FileEntry) -> Unit,
+    onDeleteEntries: (List<String>) -> Unit,
     onDownloadEntry: (FileEntry) -> Unit,
-    onTransferEntryToCloud: (FileEntry) -> Unit,
+    onPreviewEntry: (FileEntry, List<FileEntry>) -> Unit,
+    onTransferEntriesToCloud: (List<String>) -> Unit,
+    onPushEntriesToTG: (List<String>) -> Unit,
     onCreateLinkForEntry: (relPath: String, isDir: Boolean, type: String) -> Unit,
     onOpenLogin: () -> Unit,
     onOpenAddNode: () -> Unit,
@@ -100,7 +140,9 @@ fun FilesScreen(
     var mkdirName by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<FileEntry?>(null) }
     var renameText by remember { mutableStateOf("") }
-    var deleteConfirmTarget by remember { mutableStateOf<FileEntry?>(null) }
+    var deleteConfirmPaths by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var selectionMode by remember(activeRootId, currentPath) { mutableStateOf(false) }
+    var selectedPaths by remember(activeRootId, currentPath) { mutableStateOf(setOf<String>()) }
 
     val filtered = remember(entries, query) {
         val term = query.trim()
@@ -116,56 +158,88 @@ fun FilesScreen(
         chromeState = chromeState,
         actions = {
             if (activeNode != null) {
-                DkIconButton(
-                    imageVector = Icons.Rounded.Storage,
-                    contentDescription = "切换服务端节点",
-                    onClick = { showNodeSheet = true },
-                    tint = colors.onBackground,
-                )
-                DkIconButton(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "刷新目录",
-                    onClick = onRefresh,
-                    tint = colors.onBackground,
-                )
-                Box {
+                if (selectionMode) {
                     DkIconButton(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "更多操作",
-                        onClick = { menuOpen = true },
+                        imageVector = Icons.Rounded.SelectAll,
+                        contentDescription = "全选/取消全选",
+                        onClick = {
+                            selectedPaths = if (selectedPaths.size == filtered.size) emptySet()
+                            else filtered.map { it.path }.toSet()
+                        },
+                        tint = colors.primary,
+                    )
+                    DkIconButton(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "退出多选",
+                        onClick = {
+                            selectionMode = false
+                            selectedPaths = emptySet()
+                        },
                         tint = colors.onBackground,
                     )
-                    DkMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
-                        DkRow(
-                            title = "上传文件到此目录",
-                            leadingIcon = Icons.Rounded.CloudUpload,
-                            onClick = { menuOpen = false; onUploadFilesHere() },
+                } else {
+                    if (filtered.isNotEmpty()) {
+                        DkIconButton(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = "多选批量操作",
+                            onClick = {
+                                selectionMode = true
+                                selectedPaths = emptySet()
+                            },
+                            tint = colors.onBackground,
                         )
-                        DkRow(
-                            title = "上传文件夹到此目录",
-                            leadingIcon = Icons.Rounded.Folder,
-                            onClick = { menuOpen = false; onUploadFolderHere() },
+                    }
+                    DkIconButton(
+                        imageVector = Icons.Rounded.Storage,
+                        contentDescription = "切换服务端节点",
+                        onClick = { showNodeSheet = true },
+                        tint = colors.onBackground,
+                    )
+                    DkIconButton(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "刷新目录",
+                        onClick = onRefresh,
+                        tint = colors.onBackground,
+                    )
+                    Box {
+                        DkIconButton(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "更多操作",
+                            onClick = { menuOpen = true },
+                            tint = colors.onBackground,
                         )
-                        DkRow(
-                            title = "新建文件夹",
-                            leadingIcon = Icons.Rounded.CreateNewFolder,
-                            onClick = { menuOpen = false; mkdirName = ""; showMkdirSheet = true },
-                        )
-                        DkRow(
-                            title = "生成此目录收集链接",
-                            leadingIcon = Icons.Rounded.Link,
-                            onClick = { menuOpen = false; onCreateLinkForEntry(currentPath, true, "collect") },
-                        )
-                        DkRow(
-                            title = "管理临时链接",
-                            leadingIcon = Icons.Rounded.Link,
-                            onClick = { menuOpen = false; onOpenLinks() },
-                        )
-                        DkRow(
-                            title = "打开回收站",
-                            leadingIcon = Icons.Rounded.Delete,
-                            onClick = { menuOpen = false; onOpenTrash() },
-                        )
+                        DkMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
+                            DkRow(
+                                title = "上传文件到此目录",
+                                leadingIcon = Icons.Rounded.CloudUpload,
+                                onClick = { menuOpen = false; onUploadFilesHere() },
+                            )
+                            DkRow(
+                                title = "上传文件夹到此目录",
+                                leadingIcon = Icons.Rounded.Folder,
+                                onClick = { menuOpen = false; onUploadFolderHere() },
+                            )
+                            DkRow(
+                                title = "新建文件夹",
+                                leadingIcon = Icons.Rounded.CreateNewFolder,
+                                onClick = { menuOpen = false; mkdirName = ""; showMkdirSheet = true },
+                            )
+                            DkRow(
+                                title = "生成此目录收集链接",
+                                leadingIcon = Icons.Rounded.Link,
+                                onClick = { menuOpen = false; onCreateLinkForEntry(currentPath, true, "collect") },
+                            )
+                            DkRow(
+                                title = "管理临时链接",
+                                leadingIcon = Icons.Rounded.Link,
+                                onClick = { menuOpen = false; onOpenLinks() },
+                            )
+                            DkRow(
+                                title = "打开回收站",
+                                leadingIcon = Icons.Rounded.Delete,
+                                onClick = { menuOpen = false; onOpenTrash() },
+                            )
+                        }
                     }
                 }
             }
@@ -217,13 +291,89 @@ fun FilesScreen(
 
             if (roots.size > 1) {
                 item(key = "roots") {
-                    DkChipGroup(
-                        options = roots,
-                        selected = roots.firstOrNull { it.id == activeRootId } ?: roots.first(),
-                        onSelect = { onSelectRoot(it.id) },
-                        label = { "${it.name} (${Formatters.bytes(it.freeBytes)}可用)" },
+                    val curRoot = roots.firstOrNull { it.id == activeRootId } ?: roots.first()
+                    if (roots.size == 2) {
+                        DkSegmented(
+                            options = roots,
+                            selected = curRoot,
+                            onSelect = { onSelectRoot(it.id) },
+                            label = { "${it.name} · ${compactBytes(it.freeBytes)}" },
+                            modifier = Modifier.padding(bottom = DkSpacing.sm),
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = DkSpacing.sm),
+                            horizontalArrangement = Arrangement.spacedBy(DkSpacing.xs),
+                        ) {
+                            roots.forEach { rt ->
+                                DkFilterChip(
+                                    text = "${rt.name} · ${compactBytes(rt.freeBytes)}",
+                                    selected = rt.id == curRoot.id,
+                                    onClick = { onSelectRoot(rt.id) },
+                                    singleChoice = true,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (selectionMode) {
+                item(key = "batch_bar") {
+                    DkCard(
+                        containerColor = colors.primaryContainer,
                         modifier = Modifier.padding(bottom = DkSpacing.sm),
-                    )
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DkText(
+                                text = "已选择 ${selectedPaths.size} 项",
+                                style = DkTextStyle.Subtitle,
+                                color = colors.onPrimaryContainer,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(DkSpacing.xs)) {
+                                DkButton(
+                                    text = "推 TG",
+                                    variant = DkButtonVariant.Primary,
+                                    enabled = selectedPaths.isNotEmpty(),
+                                    onClick = {
+                                        val picked = selectedPaths.toList()
+                                        selectionMode = false
+                                        selectedPaths = emptySet()
+                                        onPushEntriesToTG(picked)
+                                    },
+                                )
+                                DkButton(
+                                    text = "转存",
+                                    variant = DkButtonVariant.Tonal,
+                                    enabled = selectedPaths.isNotEmpty(),
+                                    onClick = {
+                                        val picked = selectedPaths.toList()
+                                        selectionMode = false
+                                        selectedPaths = emptySet()
+                                        onTransferEntriesToCloud(picked)
+                                    },
+                                )
+                                DkIconButton(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "批量删除",
+                                    onClick = {
+                                        if (selectedPaths.isNotEmpty()) {
+                                            val picked = selectedPaths.toList()
+                                            deleteConfirmPaths = "选中的 ${picked.size} 项" to picked
+                                        }
+                                    },
+                                    tint = colors.error,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -304,6 +454,7 @@ fun FilesScreen(
                 }
             } else {
                 itemsIndexed(filtered, key = { _, e -> "entry:${e.path}" }) { index, entry ->
+                    val isChecked = entry.path in selectedPaths
                     DkGroupItem(index = index, count = filtered.size) {
                         DkRow(
                             title = entry.name,
@@ -312,17 +463,33 @@ fun FilesScreen(
                             } else {
                                 "${Formatters.bytes(entry.size)} · ${Formatters.timestamp(entry.mtime)}"
                             },
-                            leadingIcon = if (entry.isDir) Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile,
+                            leadingIcon = fileEntryIcon(entry),
                             onClick = {
-                                if (entry.isDir) onNavigatePath(entry.path) else actionTarget = entry
+                                if (selectionMode) {
+                                    selectedPaths = if (isChecked) selectedPaths - entry.path else selectedPaths + entry.path
+                                } else if (entry.isDir) {
+                                    onNavigatePath(entry.path)
+                                } else {
+                                    onPreviewEntry(entry, filtered)
+                                }
                             },
                             trailing = {
-                                DkIconButton(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "文件操作",
-                                    onClick = { actionTarget = entry },
-                                    tint = colors.onSurfaceVariant,
-                                )
+                                if (selectionMode) {
+                                    DkCheckbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            selectedPaths = if (checked) selectedPaths + entry.path else selectedPaths - entry.path
+                                        },
+                                        label = entry.name,
+                                    )
+                                } else {
+                                    DkIconButton(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "文件操作",
+                                        onClick = { actionTarget = entry },
+                                        tint = colors.onSurfaceVariant,
+                                    )
+                                }
                             },
                         )
                     }
@@ -385,17 +552,31 @@ fun FilesScreen(
         if (target != null) {
             if (!target.isDir) {
                 DkRow(
+                    title = "在线预览",
+                    summary = "支持图片缩放、视频/音频原生硬解与转流、PDF、文本与 Markdown",
+                    leadingIcon = Icons.Rounded.Visibility,
+                    onClick = { actionTarget = null; onPreviewEntry(target, filtered) },
+                )
+            }
+            DkRow(
+                title = "推送到 Telegram 群组",
+                summary = "自动 3 级智能转码、补齐视频封面/真实时长与 VBR 安全分段",
+                leadingIcon = Icons.Rounded.Send,
+                onClick = { actionTarget = null; onPushEntriesToTG(listOf(target.path)) },
+            )
+            DkRow(
+                title = "转存到 OpenList 云盘",
+                summary = "支持本地挂载 Copy 复制上传、同文件智能跳过与跨机流式上传",
+                leadingIcon = Icons.Rounded.CloudUpload,
+                onClick = { actionTarget = null; onTransferEntriesToCloud(listOf(target.path)) },
+            )
+            if (!target.isDir) {
+                DkRow(
                     title = "下载到手机 Downloads",
                     leadingIcon = Icons.Rounded.Download,
                     onClick = { actionTarget = null; onDownloadEntry(target) },
                 )
             }
-            DkRow(
-                title = "转存到 OpenList 云盘",
-                summary = "支持本地挂载 Copy 复制上传、同文件智能跳过与跨机流式上传",
-                leadingIcon = Icons.Rounded.CloudUpload,
-                onClick = { actionTarget = null; onTransferEntryToCloud(target) },
-            )
             DkRow(
                 title = "生成分享下载链接",
                 leadingIcon = Icons.Rounded.Link,
@@ -422,7 +603,7 @@ fun FilesScreen(
                 leadingIcon = Icons.Rounded.Delete,
                 onClick = {
                     actionTarget = null
-                    deleteConfirmTarget = target
+                    deleteConfirmPaths = target.name to listOf(target.path)
                 },
             )
         }
@@ -480,18 +661,20 @@ fun FilesScreen(
     }
 
     // Delete Confirmation Dialog
-    val del = deleteConfirmTarget
+    val del = deleteConfirmPaths
     DkDialog(
         visible = del != null,
         title = "确认删除",
-        message = "确定删除「${del?.name.orEmpty()}」吗？若服务端已开启回收站将移入 .trash，同时自动移除关联的临时链接。",
+        message = "确定删除「${del?.first.orEmpty()}」吗？若服务端已开启回收站将移入 .trash，同时自动移除关联的临时链接。",
         confirmLabel = "删除",
         dismissLabel = "取消",
         onConfirm = {
             val cur = del
-            deleteConfirmTarget = null
-            if (cur != null) onDeleteEntry(cur)
+            deleteConfirmPaths = null
+            selectionMode = false
+            selectedPaths = emptySet()
+            if (cur != null) onDeleteEntries(cur.second)
         },
-        onDismiss = { deleteConfirmTarget = null },
+        onDismiss = { deleteConfirmPaths = null },
     )
 }

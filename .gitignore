@@ -38,3 +38,4 @@ android/local.properties
 # Local deployment runtime data
 deploy/data/
 deploy/config.yaml
+dist-release/

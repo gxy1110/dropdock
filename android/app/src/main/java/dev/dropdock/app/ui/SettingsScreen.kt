@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.runtime.Composable
@@ -70,6 +71,7 @@ fun SettingsScreen(
     chromeState: DkChromeState?,
     onEditNode: (ServerNode?) -> Unit,
     onOpenOpenList: () -> Unit,
+    onOpenTelegram: () -> Unit,
     onOpenLinks: () -> Unit,
     onOpenTrash: () -> Unit,
     onUpdateTransferPrefs: ((TransferPrefs) -> TransferPrefs) -> Unit,
@@ -87,7 +89,7 @@ fun SettingsScreen(
     ) {
         // Section 1: Server Nodes & Remote Management
         DkSection(title = "服务端节点与管理") {
-            val totalRows = nodes.size + 4
+            val totalRows = nodes.size + 5
             Column {
                 nodes.forEachIndexed { idx, node ->
                     DkGroupItem(index = idx, count = totalRows) {
@@ -126,13 +128,21 @@ fun SettingsScreen(
                 }
                 DkGroupItem(index = nodes.size + 1, count = totalRows) {
                     DkArrowRow(
+                        title = "Telegram 群组推送管理",
+                        summary = "配置多群组/Topic、本地 Bot API 零拷贝与智能转码策略",
+                        leadingIcon = Icons.Rounded.Send,
+                        onClick = onOpenTelegram,
+                    )
+                }
+                DkGroupItem(index = nodes.size + 2, count = totalRows) {
+                    DkArrowRow(
                         title = "OpenList 云盘实例管理",
                         summary = "配置多实例令牌续签、本地挂载复制映射与连接测试",
                         leadingIcon = Icons.Rounded.CloudUpload,
                         onClick = onOpenOpenList,
                     )
                 }
-                DkGroupItem(index = nodes.size + 2, count = totalRows) {
+                DkGroupItem(index = nodes.size + 3, count = totalRows) {
                     DkArrowRow(
                         title = "临时收集与分享链接",
                         summary = "查看、复制或吊销当前节点的临时链接",
@@ -140,7 +150,7 @@ fun SettingsScreen(
                         onClick = onOpenLinks,
                     )
                 }
-                DkGroupItem(index = nodes.size + 3, count = totalRows) {
+                DkGroupItem(index = nodes.size + 4, count = totalRows) {
                     DkArrowRow(
                         title = "同盘回收站",
                         summary = "还原误删文件或手动彻底清空",

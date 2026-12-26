@@ -91,11 +91,17 @@ fun DkFilterChip(
 ) {
     val colors = dkColors()
     val shape = if (LocalDkUiMode.current == DkUiMode.Miuix) CircleShape else RoundedCornerShape(DkRadius.sm)
+    val bg = if (selected) {
+        colors.primary.copy(alpha = if (colors.isDark) 0.24f else 0.14f)
+    } else {
+        colors.surfaceContainerHigh
+    }
     val ink = when {
         !enabled -> colors.onSurface.copy(alpha = DkOpacity.Disabled)
-        selected -> colors.onSecondaryContainer
+        selected -> colors.primary
         else -> colors.onSurface
     }
+    val borderColor = if (selected && enabled) colors.primary.copy(alpha = 0.45f) else Color.Transparent
     Box(
         modifier.heightIn(min = DkSize.minTouchTarget).then(
             if (singleChoice) Modifier.selectable(selected, enabled, Role.RadioButton, onClick = onClick)
@@ -104,7 +110,8 @@ fun DkFilterChip(
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.background(if (selected) colors.secondaryContainer else colors.surfaceContainerHigh, shape)
+            Modifier.background(bg, shape)
+                .border(1.dp, borderColor, shape)
                 .padding(horizontal = DkSpacing.md, vertical = DkSpacing.sm),
             horizontalArrangement = Arrangement.spacedBy(DkSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,

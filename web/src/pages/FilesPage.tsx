@@ -5,32 +5,66 @@ import {
   CloudUpload,
   Download,
   Edit3,
+  Eye,
   File as FileIcon,
+  FileCode,
+  FileText,
+  Film,
   Folder,
   FolderInput,
   FolderPlus,
   FolderUp,
   HardDrive,
   Home,
+  Image as ImageIcon,
   Link2,
+  Music,
   RefreshCw,
   Search,
+  Send,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { CreateLinkModal } from '../components/CreateLinkModal';
+import { FilePreviewModal, PreviewItem } from '../components/FilePreviewModal';
 import { Modal } from '../components/Modal';
 import { OpenListTransferModal } from '../components/OpenListTransferModal';
+import { TgPushModal } from '../components/TgPushModal';
 import { FileEntry, StorageRoot, api } from '../lib/api';
 import { desktopBridge, isTauriDesktop } from '../lib/desktop';
 import { extractDroppedFiles, extractInputFiles } from '../lib/dnd';
 import { formatBytes, formatTime } from '../lib/format';
 import { useTransfers } from '../store/transfers';
 
+function renderFileTypeIcon(name: string) {
+  const dot = name.lastIndexOf('.');
+  const ext = dot >= 0 ? name.slice(dot).toLowerCase() : '';
+  if (['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.bmp', '.avif'].includes(ext)) {
+    return <ImageIcon className="h-4 w-4 shrink-0 text-emerald-500" />;
+  }
+  if (['.mp4', '.m4v', '.mkv', '.mov', '.webm', '.avi', '.ts', '.flv', '.wmv'].includes(ext)) {
+    return <Film className="h-4 w-4 shrink-0 text-violet-500" />;
+  }
+  if (['.mp3', '.m4a', '.aac', '.flac', '.ogg', '.opus', '.wav'].includes(ext)) {
+    return <Music className="h-4 w-4 shrink-0 text-pink-500" />;
+  }
+  if (['.pdf', '.md', '.txt', '.log', '.doc', '.docx'].includes(ext)) {
+    return <FileText className="h-4 w-4 shrink-0 text-sky-500" />;
+  }
+  if (['.json', '.yaml', '.yml', '.toml', '.go', '.ts', '.tsx', '.js', '.py', '.kt', '.rs', '.sh', '.sql', '.html', '.css'].includes(ext)) {
+    return <FileCode className="h-4 w-4 shrink-0 text-indigo-500" />;
+  }
+  if (['.zip', '.rar', '.7z', '.tar', '.gz', '.xz'].includes(ext)) {
+    return <Archive className="h-4 w-4 shrink-0 text-amber-500" />;
+  }
+  return <FileIcon className="h-4 w-4 shrink-0 text-slate-400" />;
+}
+
 export const FilesPage: React.FC<{
   onOpenTransfers: () => void;
   onOpenCloudTransfers?: () => void;
-}> = ({ onOpenTransfers, onOpenCloudTransfers }) => {
+  onOpenTGTransfers?: () => void;
+}> = ({ onOpenTransfers, onOpenCloudTransfers, onOpenTGTransfers }) => {
   const {
     enqueueFiles,
     enqueueDesktopPaths,
@@ -67,6 +101,8 @@ export const FilesPage: React.FC<{
     defaultType: 'collect' | 'share';
   }>({ open: false, relPath: '', isDir: true, defaultType: 'share' });
   const [cloudModal, setCloudModal] = useState<{ open: boolean; paths: string[] }>({ open: false, paths: [] });
+  const [tgModal, setTgModal] = useState<{ open: boolean; paths: string[] }>({ open: false, paths: [] });
+  const [previewItem, setPreviewItem] = useState<PreviewItem | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -415,6 +451,14 @@ export const FilesPage: React.FC<{
             <span>已选 {selected.size} 项</span>
             <button
               type="button"
+              onClick={() => setTgModal({ open: true, paths: Array.from(selected) })}
+              className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-white shadow-xs hover:bg-sky-500"
+            >
+              <Send className="h-3.5 w-3.5" />
+              推送到 TG
+            </button>
+            <button
+              type="button"
               onClick={() => setCloudModal({ open: true, paths: Array.from(selected) })}
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-white shadow-xs hover:bg-indigo-500"
             >
@@ -544,10 +588,15 @@ export const FilesPage: React.FC<{
                           <span className="truncate">{entry.name}</span>
                         </button>
                       ) : (
-                        <div className="flex items-center gap-2.5">
-                          <FileIcon className="h-4 w-4 shrink-0 text-slate-400" />
-                          <span className="truncate text-slate-800 dark:text-slate-200">{entry.name}</span>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewItem({ rootId: activeRoot, path: entry.path, name: entry.name })}
+                          className="flex max-w-full items-center gap-2.5 text-left text-slate-800 hover:text-indigo-600 dark:text-slate-200 dark:hover:text-indigo-400"
+                          title="点击在线预览"
+                        >
+                          {renderFileTypeIcon(entry.name)}
+                          <span className="truncate">{entry.name}</span>
+                        </button>
                       )}
                     </td>
                     <td className="hidden px-3 py-3 text-xs text-slate-500 tabular-nums sm:table-cell dark:text-slate-400">
@@ -558,6 +607,16 @@ export const FilesPage: React.FC<{
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
+                        {!entry.is_dir && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewItem({ rootId: activeRoot, path: entry.path, name: entry.name })}
+                            title="在线预览"
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-400"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </button>
+                        )}
                         {entry.is_dir ? (
                           <button
                             type="button"
@@ -577,6 +636,14 @@ export const FilesPage: React.FC<{
                             <Download className="h-4 w-4" />
                           </a>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setTgModal({ open: true, paths: [entry.path] })}
+                          title="推送到 Telegram 群组"
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-sky-50 hover:text-sky-600 dark:hover:bg-sky-950/50 dark:hover:text-sky-400"
+                        >
+                          <Send className="h-4 w-4" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => setCloudModal({ open: true, paths: [entry.path] })}
@@ -734,6 +801,37 @@ export const FilesPage: React.FC<{
         onSubmitted={() => {
           setSelected(new Set());
           onOpenCloudTransfers?.();
+        }}
+      />
+
+      {/* Manual Telegram Group Push Modal */}
+      <TgPushModal
+        open={tgModal.open}
+        onClose={() => setTgModal({ open: false, paths: [] })}
+        rootId={activeRoot}
+        paths={tgModal.paths}
+        onSubmitted={() => {
+          setSelected(new Set());
+          onOpenTGTransfers?.();
+        }}
+      />
+
+      {/* Online File Preview Modal */}
+      <FilePreviewModal
+        open={Boolean(previewItem)}
+        item={previewItem}
+        siblings={entries
+          .filter((e) => !e.is_dir)
+          .map((e) => ({ rootId: activeRoot, path: e.path, name: e.name }))}
+        onSelectItem={setPreviewItem}
+        onClose={() => setPreviewItem(null)}
+        onPushTG={(rid, p) => {
+          setPreviewItem(null);
+          if (rid === activeRoot) setTgModal({ open: true, paths: [p] });
+        }}
+        onTransferCloud={(rid, p) => {
+          setPreviewItem(null);
+          if (rid === activeRoot) setCloudModal({ open: true, paths: [p] });
         }}
       />
     </div>

@@ -8,24 +8,25 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Send,
   SlidersHorizontal,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { TransferCard } from '../components/TransferCard';
-import { OpenListJob, UploadSessionStatus, api } from '../lib/api';
+import { OpenListJob, TGJob, UploadSessionStatus, api } from '../lib/api';
 import { formatBytes, formatSpeed, formatTime } from '../lib/format';
 import { ConflictPolicy } from '../lib/uploader';
 import { useServerEvents } from '../lib/ws';
 import { useTransfers } from '../store/transfers';
 
 interface Props {
-  initialSubTab?: 'uploads' | 'cloud';
+  initialSubTab?: 'uploads' | 'cloud' | 'tg';
 }
 
 export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) => {
-  const [subTab, setSubTab] = useState<'uploads' | 'cloud'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'uploads' | 'cloud' | 'tg'>(initialSubTab);
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -55,6 +56,9 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
   const [cloudJobs, setCloudJobs] = useState<OpenListJob[]>([]);
   const [loadingCloud, setLoadingCloud] = useState(false);
 
+  const [tgJobs, setTgJobs] = useState<TGJob[]>([]);
+  const [loadingTg, setLoadingTg] = useState(false);
+
   const loadServerSessions = useCallback(async () => {
     setLoadingSessions(true);
     try {
@@ -75,10 +79,21 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
     }
   }, []);
 
+  const loadTgJobs = useCallback(async () => {
+    setLoadingTg(true);
+    try {
+      const res = await api.listTGJobs('all', 200);
+      setTgJobs(res.jobs || []);
+    } finally {
+      setLoadingTg(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadServerSessions();
     loadCloudJobs();
-  }, [loadServerSessions, loadCloudJobs, lastCompletedAt]);
+    loadTgJobs();
+  }, [loadServerSessions, loadCloudJobs, loadTgJobs, lastCompletedAt]);
 
   useServerEvents((evt) => {
     if (evt.type === 'cloud.created' || evt.type === 'cloud.update') {
@@ -93,11 +108,31 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
     } else if (evt.type === 'cloud.deleted') {
       const id = (evt.payload as { id?: string })?.id;
       if (id) setCloudJobs((prev) => prev.filter((j) => j.id !== id));
+    } else if (
+      evt.type === 'tg.job.created' ||
+      evt.type === 'tg.job.updated' ||
+      evt.type === 'tg.job.completed' ||
+      evt.type === 'tg.job.failed'
+    ) {
+      const updated = evt.payload as TGJob;
+      setTgJobs((prev) => {
+        const idx = prev.findIndex((j) => j.id === updated.id);
+        if (idx === -1) return [updated, ...prev];
+        const next = [...prev];
+        next[idx] = updated;
+        return next;
+      });
+    } else if (evt.type === 'tg.job.deleted') {
+      const id = (evt.payload as { id?: string })?.id;
+      if (id) setTgJobs((prev) => prev.filter((j) => j.id !== id));
     }
   });
 
   const activeCloudCount = cloudJobs.filter((j) =>
     ['queued', 'checking', 'uploading', 'polling'].includes(j.status),
+  ).length;
+  const activeTgCount = tgJobs.filter((j) =>
+    ['queued', 'probing', 'transcoding', 'splitting', 'uploading'].includes(j.status),
   ).length;
 
   const localUploadIds = new Set(tasks.map((t) => t.uploadId).filter(Boolean));
@@ -131,20 +166,22 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
         }}
       />
 
-      {/* Top Header + Dual Tab Switcher */}
+      {/* Top Header + Triple Tab Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">传输与云盘转存</h1>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white">传输、云盘与 TG 推送</h1>
           <p className="mt-0.5 text-xs text-slate-500 tabular-nums dark:text-slate-400">
             {subTab === 'uploads'
               ? activeCount > 0
                 ? `当前活跃上传 ${activeCount} 项 · 实时总速率 ${formatSpeed(totalSpeedBps)}`
                 : '断网自动重连，关闭浏览器后重选同文件 50ms 抽样指纹秒续传'
-              : `OpenList 云盘队列共 ${cloudJobs.length} 项 · 进行中 ${activeCloudCount} 项（自动源缓存刷新 + 同文件跳过 + 异步任务真实轮询）`}
+              : subTab === 'cloud'
+                ? `OpenList 云盘队列共 ${cloudJobs.length} 项 · 进行中 ${activeCloudCount} 项（自动源缓存刷新 + 同文件跳过 + 异步任务真实轮询）`
+                : `Telegram 推送队列共 ${tgJobs.length} 项 · 进行中 ${activeTgCount} 项（3 级智能转码 + 真实时长/封面图 + VBR 安全分段 + 429 自动重试）`}
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl bg-slate-200/70 p-1 text-xs font-medium dark:bg-slate-800">
+        <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1 text-xs font-medium dark:bg-slate-800">
           <button
             type="button"
             onClick={() => setSubTab('uploads')}
@@ -170,11 +207,26 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
             }`}
           >
             <CloudUpload className="h-3.5 w-3.5" />
-            OpenList 云盘转存
+            OpenList 云盘
             {activeCloudCount > 0 && (
               <span className="rounded-full bg-indigo-600 px-1.5 text-[10px] font-bold text-white">
                 {activeCloudCount}
               </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('tg')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition ${
+              subTab === 'tg'
+                ? 'bg-white text-sky-600 shadow-xs dark:bg-slate-900 dark:text-sky-400'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+            }`}
+          >
+            <Send className="h-3.5 w-3.5" />
+            Telegram 推送
+            {activeTgCount > 0 && (
+              <span className="rounded-full bg-sky-600 px-1.5 text-[10px] font-bold text-white">{activeTgCount}</span>
             )}
           </button>
         </div>
@@ -376,7 +428,7 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
             </section>
           )}
         </>
-      ) : (
+      ) : subTab === 'cloud' ? (
         /* OpenList Cloud Transfer Queue Tab */
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -516,9 +568,163 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
             </div>
           )}
         </div>
+      ) : (
+        /* Telegram Push Queue Tab */
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-500">
+              手动及上传/下载自动触发的 Telegram 群组/频道/Topic 推送任务均在此统一调度
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={loadTgJobs}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingTg ? 'animate-spin' : ''}`} />
+                刷新
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await api.clearTGJobs();
+                  loadTgJobs();
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                清理已完成/跳过
+              </button>
+            </div>
+          </div>
+
+          {tgJobs.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-6 py-14 text-center text-sm text-slate-400 dark:border-slate-800 dark:bg-slate-900">
+              暂无 Telegram 推送任务。可在「文件」或「离线下载」页面点击推送到 TG，或在「设置 → Telegram 推送」配置自动推送。
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {tgJobs.map((job) => {
+                const pct = Math.min(100, Math.max(0, Math.round(job.progress * 10) / 10));
+                const running = ['queued', 'probing', 'transcoding', 'splitting', 'uploading'].includes(job.status);
+                return (
+                  <div
+                    key={job.id}
+                    className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                            {job.source_name}
+                          </span>
+                          <TgJobBadge status={job.status} />
+                          {job.total_parts > 1 && (
+                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              分段 {job.sent_parts}/{job.total_parts}
+                            </span>
+                          )}
+                          <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                            {job.source_type === 'auto_upload'
+                              ? '上传自动推'
+                              : job.source_type === 'auto_download'
+                                ? '下载自动推'
+                                : '手动推送'}
+                          </span>
+                        </div>
+                        <p className="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
+                          [{job.root_id}]/{job.local_rel_path} → {job.profile_name || job.profile_id} ({job.chat_id}
+                          {job.message_thread_id ? ` #${job.message_thread_id}` : ''}) · {formatBytes(job.file_size)}
+                          {job.speed_bps > 0 ? ` · ${formatSpeed(job.speed_bps)}` : ''}
+                        </p>
+                        {job.skip_reason && (
+                          <p className="flex items-center gap-1 text-xs text-teal-600 dark:text-teal-400">
+                            <FastForward className="h-3.5 w-3.5 shrink-0" />
+                            {job.skip_reason}
+                          </p>
+                        )}
+                        {!job.skip_reason && job.stage_message && job.status !== 'failed' && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">{job.stage_message}</p>
+                        )}
+                        {job.error_message && (
+                          <p className="text-xs text-rose-600 dark:text-rose-400">{job.error_message}</p>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {running && (
+                          <button
+                            type="button"
+                            onClick={() => api.cancelTGJob(job.id)}
+                            title="取消"
+                            className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        )}
+                        {(job.status === 'failed' || job.status === 'canceled') && (
+                          <button
+                            type="button"
+                            onClick={() => api.retryTGJob(job.id)}
+                            title="重试推送"
+                            className="rounded-xl border border-amber-200 bg-amber-50 p-2 text-amber-700 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300"
+                          >
+                            <RotateCcw className="h-4 w-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => api.deleteTGJob(job.id)}
+                          title="删除记录"
+                          className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-700 dark:hover:border-rose-900 dark:hover:bg-rose-950/40"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            job.status === 'completed'
+                              ? 'bg-emerald-500'
+                              : job.status === 'skipped'
+                                ? 'bg-teal-500'
+                                : job.status === 'failed'
+                                  ? 'bg-rose-500'
+                                  : 'bg-sky-500'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="w-11 text-right font-mono text-[11px] text-slate-500 tabular-nums">{pct}%</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
+};
+
+const TgJobBadge: React.FC<{ status: TGJob['status'] }> = ({ status }) => {
+  const map: Record<TGJob['status'], { label: string; cls: string }> = {
+    queued: { label: '排队中', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' },
+    probing: { label: '探测元数据', cls: 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300' },
+    transcoding: { label: '智能转码中', cls: 'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300' },
+    splitting: { label: '安全分段中', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300' },
+    uploading: { label: '推送至 TG', cls: 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300' },
+    completed: { label: '已推送成功', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' },
+    skipped: { label: '同群已跳过', cls: 'bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300' },
+    failed: { label: '失败', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' },
+    canceled: { label: '已取消', cls: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400' },
+  };
+  const item = map[status] || map.queued;
+  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${item.cls}`}>{item.label}</span>;
 };
 
 const CloudJobBadge: React.FC<{ status: OpenListJob['status'] }> = ({ status }) => {
