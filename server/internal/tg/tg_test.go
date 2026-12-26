@@ -127,7 +127,7 @@ func TestFormatLocalFileURI(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected mapping match")
 	}
-	want := "file:///shared/uploads/my%20%231%20video%20(test).mp4"
+	want := "file:///shared/uploads/my%20%231%20video%20%28test%29.mp4"
 	if uri != want {
 		t.Fatalf("got %q, want %q", uri, want)
 	}
