@@ -635,7 +635,9 @@ func (m *Manager) runJob(ctx context.Context, j *model.TGJob) {
 	j.Progress = 100
 	j.SpeedBps = 0
 	j.SentMessageIDs = sentIDs
-	j.StageMessage = fmt.Sprintf("推送完成（共 %d 条消息）", len(sentIDs))
+	if j.StageMessage == "" || strings.HasPrefix(j.StageMessage, "正在") || strings.HasPrefix(j.StageMessage, "准备") {
+		j.StageMessage = fmt.Sprintf("推送完成（共 %d 条消息）", len(sentIDs))
+	}
 	j.CompletedAt = &now
 	_ = m.db.UpdateTGJob(j)
 	m.emitWS("tg.job.completed", j)
@@ -758,6 +760,13 @@ func (m *Manager) pushVideo(
 		}
 		sentIDs = append(sentIDs, msg.MessageID)
 		j.SentParts = idx + 1
+		if idx == len(partFiles)-1 && msg.Video != nil {
+			thumbNote := "无封面"
+			if msg.Video.Thumb != nil {
+				thumbNote = "含封面"
+			}
+			j.StageMessage = fmt.Sprintf("推送完成（共 %d 段 · %ds %dx%d %s）", len(partFiles), msg.Video.Duration, msg.Video.Width, msg.Video.Height, thumbNote)
+		}
 		_ = m.db.UpdateTGJob(j)
 		m.emitWS("tg.job.updated", j)
 	}
@@ -920,6 +929,13 @@ func (m *Manager) pushDocument(
 		}
 		sentIDs = append(sentIDs, msg.MessageID)
 		j.SentParts = idx + 1
+		if idx == len(partFiles)-1 && msg.Video != nil {
+			thumbNote := "无封面"
+			if msg.Video.Thumb != nil {
+				thumbNote = "含封面"
+			}
+			j.StageMessage = fmt.Sprintf("推送完成（共 %d 段 · %ds %dx%d %s）", len(partFiles), msg.Video.Duration, msg.Video.Width, msg.Video.Height, thumbNote)
+		}
 		_ = m.db.UpdateTGJob(j)
 		m.emitWS("tg.job.updated", j)
 	}

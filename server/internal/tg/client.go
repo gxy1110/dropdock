@@ -412,6 +412,8 @@ func isLocalPathRejected(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "failed to get http url content") ||
+		strings.Contains(msg, "unsupported url protocol") ||
+		strings.Contains(msg, "invalid file http url") ||
 		strings.Contains(msg, "wrong file identifier") ||
 		strings.Contains(msg, "file not found") ||
 		strings.Contains(msg, "no such file") ||
