@@ -929,13 +929,6 @@ func (m *Manager) pushDocument(
 		}
 		sentIDs = append(sentIDs, msg.MessageID)
 		j.SentParts = idx + 1
-		if idx == len(partFiles)-1 && msg.Video != nil {
-			thumbNote := "无封面"
-			if msg.Video.Thumb != nil {
-				thumbNote = "含封面"
-			}
-			j.StageMessage = fmt.Sprintf("推送完成（共 %d 段 · %ds %dx%d %s）", len(partFiles), msg.Video.Duration, msg.Video.Width, msg.Video.Height, thumbNote)
-		}
 		_ = m.db.UpdateTGJob(j)
 		m.emitWS("tg.job.updated", j)
 	}
