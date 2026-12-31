@@ -120,6 +120,7 @@ func (s *Server) registerRoutes() {
 	// Resumable Uploads (Admin)
 	s.mux.HandleFunc("GET /api/uploads", s.requireAdmin(s.handleListUploads))
 	s.mux.HandleFunc("POST /api/uploads/init", s.requireAdmin(s.handleUploadInit))
+	s.mux.HandleFunc("POST /api/uploads/clear", s.requireAdmin(s.handleUploadClearFinished))
 	s.mux.HandleFunc("GET /api/uploads/{id}/status", s.requireAdmin(s.handleUploadStatus))
 	s.mux.HandleFunc("PUT /api/uploads/{id}/chunks/{index}", s.requireAdmin(s.handleUploadChunk))
 	s.mux.HandleFunc("POST /api/uploads/{id}/complete", s.requireAdmin(s.handleUploadComplete))

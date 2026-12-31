@@ -50,6 +50,7 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
 
   const [serverSessions, setServerSessions] = useState<UploadSessionStatus[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
+  const [clearingCompleted, setClearingCompleted] = useState(false);
   const [resumeTargetSession, setResumeTargetSession] = useState<UploadSessionStatus | null>(null);
   const resumePickerRef = useRef<HTMLInputElement>(null);
 
@@ -145,6 +146,27 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
     setResumeTargetSession(session);
     resumePickerRef.current?.click();
   };
+
+  const handleClearCompletedUploads = useCallback(async () => {
+    clearCompleted();
+    setClearingCompleted(true);
+    try {
+      await api.clearCompletedUploads();
+      setServerSessions((prev) => prev.filter((s) => s.status === 'active'));
+      await loadServerSessions();
+    } finally {
+      setClearingCompleted(false);
+    }
+  }, [clearCompleted, loadServerSessions]);
+
+  const handleDeleteCompletedSession = useCallback(
+    async (uploadId: string) => {
+      await api.cancelUpload(uploadId);
+      setServerSessions((prev) => prev.filter((s) => s.upload_id !== uploadId));
+      await loadServerSessions();
+    },
+    [loadServerSessions],
+  );
 
   return (
     <div className="space-y-6">
@@ -253,8 +275,10 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
             </button>
             <button
               type="button"
-              onClick={clearCompleted}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              disabled={clearingCompleted}
+              onClick={handleClearCompletedUploads}
+              title="清理本地已完成任务和服务端最近完成记录（不会删除已上传文件）"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
             >
               <Trash2 className="h-3.5 w-3.5" />
               清理已完成
@@ -407,20 +431,43 @@ export const TransfersPage: React.FC<Props> = ({ initialSubTab = 'uploads' }) =>
 
           {recentCompleted.length > 0 && (
             <section className="space-y-3">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                最近完成记录
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                  最近完成记录 ({recentCompleted.length})
+                </h2>
+                <button
+                  type="button"
+                  disabled={clearingCompleted}
+                  onClick={handleClearCompletedUploads}
+                  title="仅清除上传历史记录，不会删除已上传的文件"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  清空记录
+                </button>
+              </div>
               <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
                 {recentCompleted.map((s) => (
                   <div key={s.upload_id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="truncate font-medium text-slate-800 dark:text-slate-200">{s.filename}</p>
                       <p className="truncate font-mono text-slate-400">/{s.root_id}/{s.final_path || s.target_dir}</p>
                     </div>
-                    <div className="shrink-0 text-right text-slate-500 tabular-nums">
-                      <div>{formatBytes(s.file_size)}</div>
-                      <div className="text-[11px] text-slate-400">{formatTime(s.updated_at)}</div>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <div className="text-right text-slate-500 tabular-nums">
+                        <div>{formatBytes(s.file_size)}</div>
+                        <div className="text-[11px] text-slate-400">{formatTime(s.updated_at)}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCompletedSession(s.upload_id)}
+                        title="清除此记录（不影响已上传文件）"
+                        aria-label={`清除 ${s.filename} 的完成记录`}
+                        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
                 ))}

@@ -659,6 +659,20 @@ func (m *Manager) CancelSession(sessionID, expectedLinkID string) error {
 		return ErrSessionNotFound
 	}
 
+	// Non-active sessions (completed/canceled/expired) are history records:
+	// allow admins to remove the DB record without touching finalized files on disk.
+	if rec.Status != StatusActive {
+		if expectedLinkID != "" {
+			return ErrSessionNotActive
+		}
+		if _, err := m.db.SQL.Exec(`DELETE FROM upload_sessions WHERE id = ?`, rec.ID); err != nil {
+			return err
+		}
+		_, _ = m.db.SQL.Exec(`DELETE FROM upload_chunks WHERE session_id = ?`, rec.ID)
+		m.locks.Delete(sessionID)
+		return nil
+	}
+
 	if root, ok := m.cfg.RootByID(rec.RootID); ok {
 		if partPath, err := m.partFilePath(root, rec.ID); err == nil {
 			_ = os.Remove(partPath)
@@ -672,6 +686,20 @@ func (m *Manager) CancelSession(sessionID, expectedLinkID string) error {
 	_, _ = m.db.SQL.Exec(`DELETE FROM upload_chunks WHERE session_id = ?`, rec.ID)
 	m.locks.Delete(sessionID)
 	return nil
+}
+
+// ClearFinishedSessions removes all non-active (completed/canceled/expired) upload
+// history records from SQLite without deleting any uploaded files on disk.
+func (m *Manager) ClearFinishedSessions() (int64, error) {
+	res, err := m.db.SQL.Exec(
+		`DELETE FROM upload_sessions WHERE status IN (?, ?, ?)`,
+		StatusCompleted, StatusCanceled, StatusExpired,
+	)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 func (m *Manager) ListSessions(limit int) ([]SessionStatus, error) {

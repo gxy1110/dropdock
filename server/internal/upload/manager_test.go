@@ -107,3 +107,100 @@ func TestConcurrentChunkResumeAndFinalize(t *testing.T) {
 		t.Fatal("final assembled file bytes do not match original payload")
 	}
 }
+
+func TestClearAndDeleteCompletedUploadHistory(t *testing.T) {
+	dataDir := t.TempDir()
+	rootDir := t.TempDir()
+	db, err := storage.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.EnsureDefaults("Test"); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{
+		DataDir:        dataDir,
+		MaxChunkSizeMB: 16,
+		Roots: []config.RootConfig{
+			{ID: "main", Name: "Main", Path: rootDir},
+		},
+	}
+	mgr := NewManager(cfg, db)
+
+	completeFile := func(name string, body []byte) string {
+		t.Helper()
+		st, _, err := mgr.InitSession(InitRequest{
+			RootID:             "main",
+			TargetDir:          "",
+			Filename:           name,
+			FileSize:           int64(len(body)),
+			Fingerprint:        "fp_" + name,
+			ConflictPolicy:     ConflictOverwrite,
+			PreferredChunkSize: 1024 * 1024,
+		})
+		if err != nil {
+			t.Fatalf("init %s: %v", name, err)
+		}
+		if _, err := mgr.WriteChunk(context.Background(), st.UploadID, "", 0, shaHex(body), bytes.NewReader(body)); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		if _, err := mgr.CompleteSession(st.UploadID, ""); err != nil {
+			t.Fatalf("complete %s: %v", name, err)
+		}
+		return st.UploadID
+	}
+
+	id1 := completeFile("one.txt", []byte("hello one"))
+	id2 := completeFile("two.txt", []byte("hello two"))
+
+	// Keep one active session that must survive ClearFinishedSessions
+	active, _, err := mgr.InitSession(InitRequest{
+		RootID:             "main",
+		Filename:           "still-active.bin",
+		FileSize:           1024,
+		Fingerprint:        "fp_active",
+		PreferredChunkSize: 1024 * 1024,
+	})
+	if err != nil {
+		t.Fatalf("init active: %v", err)
+	}
+
+	// Single-item delete of a completed history record
+	if err := mgr.CancelSession(id1, ""); err != nil {
+		t.Fatalf("delete completed session %s: %v", id1, err)
+	}
+	if _, err := mgr.GetSessionStatus(id1, ""); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected deleted completed session to be gone, got %v", err)
+	}
+	// Disk file for id1 must remain untouched
+	if got, err := os.ReadFile(filepath.Join(rootDir, "one.txt")); err != nil || string(got) != "hello one" {
+		t.Fatalf("expected one.txt intact on disk, got %q err=%v", string(got), err)
+	}
+
+	// Bulk clear finished records
+	cleared, err := mgr.ClearFinishedSessions()
+	if err != nil {
+		t.Fatalf("ClearFinishedSessions: %v", err)
+	}
+	if cleared != 1 {
+		t.Fatalf("expected 1 cleared finished session (id2), got %d", cleared)
+	}
+	if _, err := mgr.GetSessionStatus(id2, ""); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected cleared completed session %s to be gone, got %v", id2, err)
+	}
+	// Disk file for id2 must remain untouched
+	if got, err := os.ReadFile(filepath.Join(rootDir, "two.txt")); err != nil || string(got) != "hello two" {
+		t.Fatalf("expected two.txt intact on disk, got %q err=%v", string(got), err)
+	}
+
+	// Active session must still exist
+	sessions, err := mgr.ListSessions(50)
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(sessions) != 1 || sessions[0].UploadID != active.UploadID || sessions[0].Status != StatusActive {
+		t.Fatalf("expected only active session %s to remain, got %+v", active.UploadID, sessions)
+	}
+}

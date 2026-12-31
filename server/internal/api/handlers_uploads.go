@@ -97,6 +97,15 @@ func (s *Server) handleUploadCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"canceled": true})
 }
 
+func (s *Server) handleUploadClearFinished(w http.ResponseWriter, r *http.Request) {
+	cleared, err := s.uploads.ClearFinishedSessions()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "CLEAR_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cleared": cleared})
+}
+
 func writeUploadError(w http.ResponseWriter, err error) {
 	var incomplete *upload.IncompleteError
 	if errors.As(err, &incomplete) {

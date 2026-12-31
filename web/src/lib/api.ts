@@ -662,6 +662,7 @@ export const api = {
     apiFetch('/api/trash', { method: 'DELETE', body: JSON.stringify({ ids, all }) }),
   listUploads: (limit = 50) => apiFetch<{ sessions: UploadSessionStatus[] }>(`/api/uploads?limit=${limit}`),
   cancelUpload: (id: string) => apiFetch(`/api/uploads/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  clearCompletedUploads: () => apiFetch<{ cleared: number }>('/api/uploads/clear', { method: 'POST' }),
   listLinks: () => apiFetch<{ links: ShareLinkItem[] }>('/api/links'),
   createLink: (payload: {
     type: 'collect' | 'share';
