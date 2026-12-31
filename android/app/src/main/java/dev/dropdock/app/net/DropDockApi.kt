@@ -15,6 +15,7 @@ import dev.dropdock.app.model.PreviewTextResponse
 import dev.dropdock.app.model.ProbeResult
 import dev.dropdock.app.model.ServerNode
 import dev.dropdock.app.model.ShareLinkItem
+import dev.dropdock.app.model.SiteCookieItem
 import dev.dropdock.app.model.StorageRoot
 import dev.dropdock.app.model.StreamVariantItem
 import dev.dropdock.app.model.TGJobItem

@@ -70,6 +70,7 @@ import dev.dropdock.app.model.FileEntry
 import dev.dropdock.app.model.OpenListJobItem
 import dev.dropdock.app.model.OpenListProfileItem
 import dev.dropdock.app.model.ServerNode
+import dev.dropdock.app.model.SiteCookieItem
 import dev.dropdock.app.model.StorageRoot
 import dev.dropdock.app.model.TGJobItem
 import dev.dropdock.app.model.TGProfileItem
