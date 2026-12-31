@@ -114,6 +114,9 @@ func (m *Manager) YTDLP() *YTDLPEngine {
 }
 
 func (m *Manager) Probe(ctx context.Context, req model.ProbeRequest) (*model.ProbeResult, error) {
+	if _, err := netutil.ParseAndValidateYTDLPArgs(req.YTDLPExtraArgs); err != nil {
+		return nil, err
+	}
 	settings, _ := m.db.GetDownloadSettings()
 	return m.prober.Probe(ctx, req, settings.ProxyURL)
 }
@@ -183,6 +186,10 @@ func (m *Manager) CreateTask(req model.CreateTaskRequest) (*model.Task, error) {
 	if rawURL == "" {
 		return nil, errors.New("url is required")
 	}
+	extraArgsRaw := strings.TrimSpace(req.YTDLPExtraArgs)
+	if _, err := netutil.ParseAndValidateYTDLPArgs(extraArgsRaw); err != nil {
+		return nil, err
+	}
 	settings, err := m.db.GetDownloadSettings()
 	if err != nil {
 		return nil, err
@@ -226,12 +233,35 @@ func (m *Manager) CreateTask(req model.CreateTaskRequest) (*model.Task, error) {
 		status = model.StatusPaused
 	}
 
-	filename := sniffer.SanitizeFilename(req.Filename)
+	customFilename := sniffer.SanitizeFilename(req.Filename)
+	filename := customFilename
+	origFilename := ""
 	if filename == "" {
 		filename = sniffer.FilenameFromURL(rawURL)
+		if filename == "" {
+			filename = "download"
+		}
+		origFilename = filename
 	}
-	if filename == "" {
-		filename = "download"
+
+	dupPolicy := model.DuplicatePolicy(strings.ToLower(strings.TrimSpace(string(req.DuplicatePolicy))))
+	switch dupPolicy {
+	case model.DuplicateRename, model.DuplicateOverwrite, model.DuplicateSkip:
+	default:
+		dupPolicy = ""
+	}
+
+	maxRetries := req.MaxRetries
+	if maxRetries < 0 {
+		maxRetries = 0
+	}
+	if maxRetries > 20 {
+		maxRetries = 20
+	}
+
+	speedLimit := req.SpeedLimit
+	if speedLimit < 0 {
+		speedLimit = 0
 	}
 
 	autoCloud := strings.TrimSpace(req.AutoCloudMode)
@@ -250,11 +280,11 @@ func (m *Manager) CreateTask(req model.CreateTaskRequest) (*model.Task, error) {
 		Status:           status,
 		RootID:           root.ID,
 		Filename:         filename,
-		OriginalFilename: filename,
+		OriginalFilename: origFilename,
 		SaveDir:          strings.TrimSpace(req.SaveSubdir),
 		Category:         sniffer.CategoryFromFilename(filename, ""),
 		Threads:          threads,
-		SpeedLimit:       req.SpeedLimit,
+		SpeedLimit:       speedLimit,
 		Headers:          req.Headers,
 		ProxyURL:         strings.TrimSpace(req.ProxyURL),
 		InsecureTLS:      req.InsecureTLS,
@@ -262,6 +292,10 @@ func (m *Manager) CreateTask(req model.CreateTaskRequest) (*model.Task, error) {
 		SelectedVariant:  strings.TrimSpace(req.SelectedVariant),
 		SelectedAudio:    strings.TrimSpace(req.SelectedAudio),
 		YTDLPFormat:      strings.TrimSpace(req.YTDLPFormat),
+		YTDLPExtraArgs:   extraArgsRaw,
+		CookieID:         strings.TrimSpace(req.CookieID),
+		DuplicatePolicy:  dupPolicy,
+		MaxRetries:       maxRetries,
 		AllowSkipBadSegs: allowSkip,
 		AutoCloudMode:    autoCloud,
 		CloudProfileID:   strings.TrimSpace(req.CloudProfileID),
@@ -474,11 +508,13 @@ func (m *Manager) executeTask(ctx context.Context, task *model.Task) {
 		m.emitWS("download.update", task)
 
 		probeRes, err := m.prober.Probe(ctx, model.ProbeRequest{
-			URL:         task.URL,
-			Headers:     task.Headers,
-			ProxyURL:    task.ProxyURL,
-			InsecureTLS: task.InsecureTLS,
-			ForceEngine: task.Engine,
+			URL:            task.URL,
+			Headers:        task.Headers,
+			ProxyURL:       task.ProxyURL,
+			InsecureTLS:    task.InsecureTLS,
+			ForceEngine:    task.Engine,
+			CookieID:       task.CookieID,
+			YTDLPExtraArgs: task.YTDLPExtraArgs,
 		}, settings.ProxyURL)
 		if err != nil {
 			if m.handleCancelOrPause(ctx, task) {
@@ -491,10 +527,12 @@ func (m *Manager) executeTask(ctx context.Context, task *model.Task) {
 		if probeRes.Kind == "html_sniffed" && len(probeRes.MediaCandidates) > 0 {
 			picked := probeRes.MediaCandidates[0]
 			probeRes, err = m.prober.Probe(ctx, model.ProbeRequest{
-				URL:         picked.URL,
-				Headers:     task.Headers,
-				ProxyURL:    task.ProxyURL,
-				InsecureTLS: task.InsecureTLS,
+				URL:            picked.URL,
+				Headers:        task.Headers,
+				ProxyURL:       task.ProxyURL,
+				InsecureTLS:    task.InsecureTLS,
+				CookieID:       task.CookieID,
+				YTDLPExtraArgs: task.YTDLPExtraArgs,
 			}, settings.ProxyURL)
 			if err != nil {
 				m.failTask(task, settings, fmt.Errorf("sniffed media probe failed: %w", err))
@@ -517,7 +555,7 @@ func (m *Manager) executeTask(ctx context.Context, task *model.Task) {
 			task.TotalSize = probeRes.TotalSize
 		}
 
-		userKeptDefault := task.Filename == task.OriginalFilename || task.Filename == "download"
+		userKeptDefault := (task.OriginalFilename != "" && task.Filename == task.OriginalFilename) || task.Filename == "download"
 		if userKeptDefault && probeRes.Filename != "" {
 			task.Filename = probeRes.Filename
 		} else if probeRes.ExtensionFixed && filepath.Ext(task.Filename) == "" && probeRes.SuggestedExt != "" {
@@ -548,7 +586,11 @@ func (m *Manager) executeTask(ctx context.Context, task *model.Task) {
 		smartCat = false
 		customSub = ""
 	}
-	absOut, relOut, shouldSkip, err := m.resolveOutputTarget(root, task.Filename, task.Category, customSub, smartCat, settings.DuplicatePolicy)
+	dupPolicy := settings.DuplicatePolicy
+	if task.DuplicatePolicy != "" {
+		dupPolicy = task.DuplicatePolicy
+	}
+	absOut, relOut, shouldSkip, err := m.resolveOutputTarget(root, task.Filename, task.Category, customSub, smartCat, dupPolicy)
 	if err != nil {
 		m.failTask(task, settings, err)
 		return
@@ -600,7 +642,7 @@ func (m *Manager) executeTask(ctx context.Context, task *model.Task) {
 	default:
 		runErr = m.httpEngine.Download(ctx, task, settings, onProgress)
 		if runErr == nil {
-			absOut2, relOut2, _, rErr := m.resolveOutputTarget(root, task.Filename, task.Category, customSub, smartCat, settings.DuplicatePolicy)
+			absOut2, relOut2, _, rErr := m.resolveOutputTarget(root, task.Filename, task.Category, customSub, smartCat, dupPolicy)
 			if rErr == nil {
 				absOut = absOut2
 				relOut = relOut2

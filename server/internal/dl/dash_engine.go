@@ -379,6 +379,11 @@ func (e *DASHEngine) downloadURLList(
 	}
 	close(ch)
 
+	maxRetries := settings.MaxRetries
+	if task.MaxRetries > 0 {
+		maxRetries = task.MaxRetries
+	}
+
 	var wg sync.WaitGroup
 	var firstErr error
 	var once sync.Once
@@ -406,7 +411,7 @@ func (e *DASHEngine) downloadURLList(
 					onProgress(task)
 					continue
 				}
-				raw, err := fetchBytesWithRetry(subCtx, client, j.url, task.Headers, settings.DefaultUserAgent, 0, 0, settings.MaxRetries, e.globalLimiter, taskLimiter)
+				raw, err := fetchBytesWithRetry(subCtx, client, j.url, task.Headers, settings.DefaultUserAgent, 0, 0, maxRetries, e.globalLimiter, taskLimiter)
 				if err != nil {
 					once.Do(func() {
 						firstErr = fmt.Errorf("DASH segment #%d failed: %w", j.idx, err)

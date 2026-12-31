@@ -128,3 +128,52 @@ func TestHTTPEngineMultiThreadDownload(t *testing.T) {
 		t.Fatalf("multi-thread downloaded file hash mismatch (got len %d, want %d)", len(gotBytes), len(payload))
 	}
 }
+
+func TestDownloadTaskCustomAdvancedParamsPersistence(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := storage.OpenWithKey(filepath.Join(tmp, "data"), "test-secret-key-123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	task := &model.Task{
+		ID:               "dl_adv_01",
+		URL:              "https://example.com/watch?v=123",
+		Engine:           model.EngineYTDLP,
+		Status:           model.StatusPaused,
+		RootID:           "downloads",
+		Filename:         "custom-name.mkv",
+		OriginalFilename: "",
+		Threads:          12,
+		SpeedLimit:       5 * 1024 * 1024,
+		Headers:          map[string]string{"Referer": "https://example.com/", "Cookie": "sid=abc"},
+		ProxyURL:         "http://127.0.0.1:7890",
+		InsecureTLS:      true,
+		OutputFormat:     "mkv",
+		YTDLPFormat:      "bestvideo[height<=1080]+bestaudio/best",
+		YTDLPExtraArgs:   `--write-subs --sub-langs "zh-Hans,en"`,
+		CookieID:         "ck_demo123",
+		DuplicatePolicy:  model.DuplicateOverwrite,
+		MaxRetries:       7,
+		AllowSkipBadSegs: false,
+	}
+	if err := db.CreateDownloadTask(task); err != nil {
+		t.Fatalf("CreateDownloadTask: %v", err)
+	}
+
+	got, err := db.GetDownloadTask(task.ID)
+	if err != nil {
+		t.Fatalf("GetDownloadTask: %v", err)
+	}
+	if got.YTDLPExtraArgs != task.YTDLPExtraArgs ||
+		got.CookieID != task.CookieID ||
+		got.DuplicatePolicy != model.DuplicateOverwrite ||
+		got.MaxRetries != 7 ||
+		got.SpeedLimit != 5*1024*1024 ||
+		got.AllowSkipBadSegs != false ||
+		got.Headers["Referer"] != "https://example.com/" ||
+		got.Headers["Cookie"] != "sid=abc" {
+		t.Fatalf("round-trip advanced fields mismatch: %+v", got)
+	}
+}

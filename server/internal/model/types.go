@@ -64,6 +64,10 @@ type Task struct {
 	SelectedVariant   string            `json:"selected_variant,omitempty"`
 	SelectedAudio     string            `json:"selected_audio,omitempty"`
 	YTDLPFormat       string            `json:"ytdlp_format,omitempty"`
+	YTDLPExtraArgs    string            `json:"ytdlp_extra_args,omitempty"`
+	CookieID          string            `json:"cookie_id,omitempty"`
+	DuplicatePolicy   DuplicatePolicy   `json:"duplicate_policy,omitempty"`
+	MaxRetries        int               `json:"max_retries,omitempty"`
 	AllowSkipBadSegs  bool              `json:"allow_skip_bad_segs,omitempty"`
 	TotalSegments     int               `json:"total_segments,omitempty"`
 	CompletedSegments int               `json:"completed_segments,omitempty"`
@@ -111,11 +115,13 @@ type MediaCandidate struct {
 }
 
 type ProbeRequest struct {
-	URL         string            `json:"url"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	ProxyURL    string            `json:"proxy_url,omitempty"`
-	InsecureTLS bool              `json:"insecure_tls,omitempty"`
-	ForceEngine TaskEngine        `json:"force_engine,omitempty"`
+	URL            string            `json:"url"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	ProxyURL       string            `json:"proxy_url,omitempty"`
+	InsecureTLS    bool              `json:"insecure_tls,omitempty"`
+	ForceEngine    TaskEngine        `json:"force_engine,omitempty"`
+	CookieID       string            `json:"cookie_id,omitempty"`
+	YTDLPExtraArgs string            `json:"ytdlp_extra_args,omitempty"`
 }
 
 type ProbeResult struct {
@@ -160,6 +166,10 @@ type CreateTaskRequest struct {
 	SelectedVariant  string            `json:"selected_variant,omitempty"`
 	SelectedAudio    string            `json:"selected_audio,omitempty"`
 	YTDLPFormat      string            `json:"ytdlp_format,omitempty"`
+	YTDLPExtraArgs   string            `json:"ytdlp_extra_args,omitempty"`
+	CookieID         string            `json:"cookie_id,omitempty"`
+	DuplicatePolicy  DuplicatePolicy   `json:"duplicate_policy,omitempty"`
+	MaxRetries       int               `json:"max_retries,omitempty"`
 	AllowSkipBadSegs *bool             `json:"allow_skip_bad_segs,omitempty"`
 	AutoStart        *bool             `json:"auto_start,omitempty"`
 	AutoCloudMode    string            `json:"auto_cloud_mode,omitempty"` // default, enabled, disabled
@@ -171,6 +181,7 @@ type CreateTaskRequest struct {
 
 type BatchCreateRequest struct {
 	URLs             []string          `json:"urls"`
+	Engine           TaskEngine        `json:"engine,omitempty"`
 	RootID           string            `json:"root_id,omitempty"`
 	SaveSubdir       string            `json:"save_subdir,omitempty"`
 	UseSmartCategory *bool             `json:"use_smart_category,omitempty"`
@@ -180,6 +191,13 @@ type BatchCreateRequest struct {
 	ProxyURL         string            `json:"proxy_url,omitempty"`
 	InsecureTLS      bool              `json:"insecure_tls,omitempty"`
 	OutputFormat     string            `json:"output_format,omitempty"`
+	YTDLPFormat      string            `json:"ytdlp_format,omitempty"`
+	YTDLPExtraArgs   string            `json:"ytdlp_extra_args,omitempty"`
+	CookieID         string            `json:"cookie_id,omitempty"`
+	DuplicatePolicy  DuplicatePolicy   `json:"duplicate_policy,omitempty"`
+	MaxRetries       int               `json:"max_retries,omitempty"`
+	AllowSkipBadSegs *bool             `json:"allow_skip_bad_segs,omitempty"`
+	AutoStart        *bool             `json:"auto_start,omitempty"`
 	AutoCloudMode    string            `json:"auto_cloud_mode,omitempty"`
 	CloudProfileID   string            `json:"cloud_profile_id,omitempty"`
 	CloudTargetDir   string            `json:"cloud_target_dir,omitempty"`

@@ -16,10 +16,19 @@ import (
 	"dropdock/server/internal/netutil"
 )
 
+// YTDLPProbeOptions carries per-task probe options to yt-dlp.
+type YTDLPProbeOptions struct {
+	Headers        map[string]string
+	ProxyURL       string
+	InsecureTLS    bool
+	CookieID       string
+	YTDLPExtraArgs string
+}
+
 // YTDLPProber abstracts yt-dlp probing so sniffer does not import engine directly.
 type YTDLPProber interface {
 	IsAvailable() bool
-	Probe(ctx context.Context, targetURL string, headers map[string]string, proxyURL string) (*model.ProbeResult, error)
+	Probe(ctx context.Context, targetURL string, opts YTDLPProbeOptions) (*model.ProbeResult, error)
 }
 
 type Prober struct {
@@ -87,9 +96,17 @@ func (p *Prober) Probe(ctx context.Context, req model.ProbeRequest, globalProxy 
 		proxyURL = strings.TrimSpace(globalProxy)
 	}
 
+	ytOpts := YTDLPProbeOptions{
+		Headers:        req.Headers,
+		ProxyURL:       proxyURL,
+		InsecureTLS:    req.InsecureTLS,
+		CookieID:       req.CookieID,
+		YTDLPExtraArgs: req.YTDLPExtraArgs,
+	}
+
 	// Fast path: forced yt-dlp or known video platform
 	if p.ytdlp != nil && p.ytdlp.IsAvailable() && (req.ForceEngine == model.EngineYTDLP || (req.ForceEngine == "" || req.ForceEngine == model.EngineAuto) && IsKnownYTDLPURL(rawURL)) {
-		if ytRes, err := p.ytdlp.Probe(ctx, rawURL, req.Headers, proxyURL); err == nil && ytRes != nil {
+		if ytRes, err := p.ytdlp.Probe(ctx, rawURL, ytOpts); err == nil && ytRes != nil {
 			return ytRes, nil
 		} else if req.ForceEngine == model.EngineYTDLP {
 			return nil, fmt.Errorf("yt-dlp probe failed: %w", err)
@@ -106,7 +123,7 @@ func (p *Prober) Probe(ctx context.Context, req model.ProbeRequest, globalProxy 
 	if err != nil {
 		// Last-resort: try yt-dlp if HTTP failed and yt-dlp available
 		if p.ytdlp != nil && p.ytdlp.IsAvailable() {
-			if ytRes, yErr := p.ytdlp.Probe(ctx, rawURL, req.Headers, proxyURL); yErr == nil && ytRes != nil {
+			if ytRes, yErr := p.ytdlp.Probe(ctx, rawURL, ytOpts); yErr == nil && ytRes != nil {
 				return ytRes, nil
 			}
 		}
@@ -176,7 +193,7 @@ func (p *Prober) Probe(ctx context.Context, req model.ProbeRequest, globalProxy 
 		// Try yt-dlp on non-direct HTML pages when available
 		if p.ytdlp != nil && p.ytdlp.IsAvailable() {
 			ytCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
-			ytRes, yErr := p.ytdlp.Probe(ytCtx, finalURL, req.Headers, proxyURL)
+			ytRes, yErr := p.ytdlp.Probe(ytCtx, finalURL, ytOpts)
 			cancel()
 			if yErr == nil && ytRes != nil {
 				return ytRes, nil

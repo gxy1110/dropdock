@@ -131,17 +131,19 @@ func (d *DB) CreateDownloadTask(t *model.Task) error {
 			save_dir, output_path, relative_path, category, mime_type, detected_ext,
 			detection_source, total_size, downloaded_size, supports_range, threads,
 			speed_limit, headers_json, proxy_url, insecure_tls, output_format,
-			selected_variant, selected_audio, ytdlp_format, allow_skip_bad_segs,
+			selected_variant, selected_audio, ytdlp_format, ytdlp_extra_args,
+			cookie_id, duplicate_policy, max_retries, allow_skip_bad_segs,
 			total_segments, completed_segments, failed_segments, cleaned_segments,
 			auto_cloud_mode, cloud_profile_id, cloud_target_dir,
 			auto_tg_mode, tg_profile_id,
 			error_message, created_at, updated_at, completed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.URL, t.FinalURL, string(t.Engine), string(t.Status), t.RootID, t.Filename, t.OriginalFilename,
 		t.SaveDir, t.OutputPath, t.RelativePath, t.Category, t.MimeType, t.DetectedExt,
 		t.DetectionSource, t.TotalSize, t.DownloadedSize, boolToInt(t.SupportsRange), t.Threads,
 		t.SpeedLimit, string(headersJSON), t.ProxyURL, boolToInt(t.InsecureTLS), t.OutputFormat,
-		t.SelectedVariant, t.SelectedAudio, t.YTDLPFormat, boolToInt(t.AllowSkipBadSegs),
+		t.SelectedVariant, t.SelectedAudio, t.YTDLPFormat, t.YTDLPExtraArgs,
+		t.CookieID, string(t.DuplicatePolicy), t.MaxRetries, boolToInt(t.AllowSkipBadSegs),
 		t.TotalSegments, t.CompletedSegments, t.FailedSegments, t.CleanedSegments,
 		t.AutoCloudMode, t.CloudProfileID, t.CloudTargetDir,
 		t.AutoTGMode, t.TGProfileID,
@@ -164,7 +166,8 @@ func (d *DB) UpdateDownloadTask(t *model.Task) error {
 			detected_ext=?, detection_source=?, total_size=?, downloaded_size=?,
 			supports_range=?, threads=?, speed_limit=?, headers_json=?, proxy_url=?,
 			insecure_tls=?, output_format=?, selected_variant=?, selected_audio=?,
-			ytdlp_format=?, allow_skip_bad_segs=?, total_segments=?, completed_segments=?,
+			ytdlp_format=?, ytdlp_extra_args=?, cookie_id=?, duplicate_policy=?, max_retries=?,
+			allow_skip_bad_segs=?, total_segments=?, completed_segments=?,
 			failed_segments=?, cleaned_segments=?, auto_cloud_mode=?, cloud_profile_id=?,
 			cloud_target_dir=?, auto_tg_mode=?, tg_profile_id=?, error_message=?, updated_at=?, completed_at=?
 		WHERE id=?`,
@@ -173,7 +176,8 @@ func (d *DB) UpdateDownloadTask(t *model.Task) error {
 		t.DetectedExt, t.DetectionSource, t.TotalSize, t.DownloadedSize,
 		boolToInt(t.SupportsRange), t.Threads, t.SpeedLimit, string(headersJSON), t.ProxyURL,
 		boolToInt(t.InsecureTLS), t.OutputFormat, t.SelectedVariant, t.SelectedAudio,
-		t.YTDLPFormat, boolToInt(t.AllowSkipBadSegs), t.TotalSegments, t.CompletedSegments,
+		t.YTDLPFormat, t.YTDLPExtraArgs, t.CookieID, string(t.DuplicatePolicy), t.MaxRetries,
+		boolToInt(t.AllowSkipBadSegs), t.TotalSegments, t.CompletedSegments,
 		t.FailedSegments, t.CleanedSegments, t.AutoCloudMode, t.CloudProfileID,
 		t.CloudTargetDir, t.AutoTGMode, t.TGProfileID, t.ErrorMessage, t.UpdatedAt, t.CompletedAt,
 		t.ID,
@@ -187,7 +191,8 @@ func (d *DB) GetDownloadTask(id string) (*model.Task, error) {
 			save_dir, output_path, relative_path, category, mime_type, detected_ext,
 			detection_source, total_size, downloaded_size, supports_range, threads,
 			speed_limit, headers_json, proxy_url, insecure_tls, output_format,
-			selected_variant, selected_audio, ytdlp_format, allow_skip_bad_segs,
+			selected_variant, selected_audio, ytdlp_format, ytdlp_extra_args,
+			cookie_id, duplicate_policy, max_retries, allow_skip_bad_segs,
 			total_segments, completed_segments, failed_segments, cleaned_segments,
 			auto_cloud_mode, cloud_profile_id, cloud_target_dir,
 			auto_tg_mode, tg_profile_id,
@@ -202,7 +207,8 @@ func (d *DB) ListDownloadTasks(status string) ([]*model.Task, error) {
 			save_dir, output_path, relative_path, category, mime_type, detected_ext,
 			detection_source, total_size, downloaded_size, supports_range, threads,
 			speed_limit, headers_json, proxy_url, insecure_tls, output_format,
-			selected_variant, selected_audio, ytdlp_format, allow_skip_bad_segs,
+			selected_variant, selected_audio, ytdlp_format, ytdlp_extra_args,
+			cookie_id, duplicate_policy, max_retries, allow_skip_bad_segs,
 			total_segments, completed_segments, failed_segments, cleaned_segments,
 			auto_cloud_mode, cloud_profile_id, cloud_target_dir,
 			auto_tg_mode, tg_profile_id,
@@ -401,7 +407,7 @@ type scannable interface {
 
 func scanDownloadTask(r scannable) (*model.Task, error) {
 	var t model.Task
-	var engine, status, headersJSON string
+	var engine, status, headersJSON, dupPolicy string
 	var supportsRange, insecureTLS, allowSkip int
 	var completedAt sql.NullTime
 
@@ -410,7 +416,8 @@ func scanDownloadTask(r scannable) (*model.Task, error) {
 		&t.SaveDir, &t.OutputPath, &t.RelativePath, &t.Category, &t.MimeType, &t.DetectedExt,
 		&t.DetectionSource, &t.TotalSize, &t.DownloadedSize, &supportsRange, &t.Threads,
 		&t.SpeedLimit, &headersJSON, &t.ProxyURL, &insecureTLS, &t.OutputFormat,
-		&t.SelectedVariant, &t.SelectedAudio, &t.YTDLPFormat, &allowSkip,
+		&t.SelectedVariant, &t.SelectedAudio, &t.YTDLPFormat, &t.YTDLPExtraArgs,
+		&t.CookieID, &dupPolicy, &t.MaxRetries, &allowSkip,
 		&t.TotalSegments, &t.CompletedSegments, &t.FailedSegments, &t.CleanedSegments,
 		&t.AutoCloudMode, &t.CloudProfileID, &t.CloudTargetDir,
 		&t.AutoTGMode, &t.TGProfileID,
@@ -421,6 +428,7 @@ func scanDownloadTask(r scannable) (*model.Task, error) {
 	}
 	t.Engine = model.TaskEngine(engine)
 	t.Status = model.TaskStatus(status)
+	t.DuplicatePolicy = model.DuplicatePolicy(dupPolicy)
 	t.SupportsRange = supportsRange != 0
 	t.InsecureTLS = insecureTLS != 0
 	t.AllowSkipBadSegs = allowSkip != 0

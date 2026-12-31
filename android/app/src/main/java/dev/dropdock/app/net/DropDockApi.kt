@@ -450,7 +450,17 @@ class DropDockApi {
 
     // ---------- Offline Downloads API ----------
 
-    suspend fun probeDownload(baseUrl: String, token: String, rawUrl: String): DownloadProbeResult =
+    suspend fun probeDownload(
+        baseUrl: String,
+        token: String,
+        rawUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        proxyUrl: String = "",
+        insecureTls: Boolean = false,
+        forceEngine: String = "auto",
+        cookieId: String = "",
+        ytdlpExtraArgs: String = "",
+    ): DownloadProbeResult =
         withContext(Dispatchers.IO) {
             val trimmed = rawUrl.trim()
             val reqObj = if (trimmed.startsWith("curl ", ignoreCase = true)) {
@@ -459,14 +469,39 @@ class DropDockApi {
                         .post(JSONObject().put("command", trimmed).toString().toRequestBody(jsonMediaType))
                         .build(),
                 )
+                val mergedHeaders = JSONObject()
+                parsed.optJSONObject("headers")?.let { h ->
+                    val keys = h.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        mergedHeaders.put(k, h.optString(k))
+                    }
+                }
+                headers.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) mergedHeaders.put(k.trim(), v.trim()) }
+                val effectiveProxy = proxyUrl.trim().ifEmpty { parsed.optString("proxy_url") }
                 JSONObject().apply {
                     put("url", parsed.optString("url"))
-                    parsed.optJSONObject("headers")?.let { put("headers", it) }
-                    if (parsed.optString("proxy_url").isNotEmpty()) put("proxy_url", parsed.optString("proxy_url"))
-                    put("insecure_tls", parsed.optBoolean("insecure_tls"))
+                    if (mergedHeaders.length() > 0) put("headers", mergedHeaders)
+                    if (effectiveProxy.isNotEmpty()) put("proxy_url", effectiveProxy)
+                    put("insecure_tls", parsed.optBoolean("insecure_tls") || insecureTls)
+                    if (forceEngine.isNotBlank() && forceEngine != "auto") put("force_engine", forceEngine)
+                    if (cookieId.isNotBlank()) put("cookie_id", cookieId.trim())
+                    if (ytdlpExtraArgs.isNotBlank()) put("ytdlp_extra_args", ytdlpExtraArgs.trim())
                 }
             } else {
-                JSONObject().put("url", trimmed)
+                JSONObject().apply {
+                    put("url", trimmed)
+                    if (headers.isNotEmpty()) {
+                        val hObj = JSONObject()
+                        headers.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) hObj.put(k.trim(), v.trim()) }
+                        if (hObj.length() > 0) put("headers", hObj)
+                    }
+                    if (proxyUrl.isNotBlank()) put("proxy_url", proxyUrl.trim())
+                    if (insecureTls) put("insecure_tls", true)
+                    if (forceEngine.isNotBlank() && forceEngine != "auto") put("force_engine", forceEngine)
+                    if (cookieId.isNotBlank()) put("cookie_id", cookieId.trim())
+                    if (ytdlpExtraArgs.isNotBlank()) put("ytdlp_extra_args", ytdlpExtraArgs.trim())
+                }
             }
             val obj = executeJson(
                 authBuilder(baseUrl, "/api/downloads/probe", token)
@@ -505,6 +540,21 @@ class DropDockApi {
             (0 until arr.length()).map { i -> parseDownloadTask(arr.getJSONObject(i)) }
         }
 
+    suspend fun listCookies(baseUrl: String, token: String): List<SiteCookieItem> =
+        withContext(Dispatchers.IO) {
+            val obj = executeJson(authBuilder(baseUrl, "/api/cookies", token).get().build())
+            val arr = obj.optJSONArray("cookies") ?: JSONArray()
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                SiteCookieItem(
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    domain = o.optString("domain"),
+                    lineCount = o.optInt("line_count"),
+                )
+            }
+        }
+
     suspend fun createDownload(
         baseUrl: String,
         token: String,
@@ -512,24 +562,85 @@ class DropDockApi {
         rootId: String,
         filename: String = "",
         saveSubdir: String = "",
+        useSmartCategory: Boolean? = null,
         engine: String = "auto",
         selectedVariant: String = "",
+        threads: Int = 0,
+        speedLimit: Long = 0,
+        headers: Map<String, String> = emptyMap(),
+        proxyUrl: String = "",
+        insecureTls: Boolean = false,
+        outputFormat: String = "",
+        ytdlpFormat: String = "",
+        ytdlpExtraArgs: String = "",
+        cookieId: String = "",
+        duplicatePolicy: String = "",
+        maxRetries: Int = 0,
+        allowSkipBadSegs: Boolean? = null,
+        autoStart: Boolean = true,
         autoCloudMode: String = "default",
         cloudProfileId: String = "",
         cloudTargetDir: String = "",
         autoTgMode: String = "default",
         tgProfileId: String = "",
     ): DownloadTaskItem = withContext(Dispatchers.IO) {
+        val trimmedUrl = url.trim()
+        var targetUrl = trimmedUrl
+        val mergedHeaders = linkedMapOf<String, String>()
+        var effectiveProxy = proxyUrl.trim()
+        var effectiveInsecure = insecureTls
+        if (trimmedUrl.startsWith("curl ", ignoreCase = true)) {
+            val parsed = executeJson(
+                authBuilder(baseUrl, "/api/downloads/parse-curl", token)
+                    .post(JSONObject().put("command", trimmedUrl).toString().toRequestBody(jsonMediaType))
+                    .build(),
+            )
+            targetUrl = parsed.optString("url").ifEmpty { trimmedUrl }
+            parsed.optJSONObject("headers")?.let { h ->
+                val keys = h.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    mergedHeaders[k] = h.optString(k)
+                }
+            }
+            if (effectiveProxy.isEmpty()) effectiveProxy = parsed.optString("proxy_url")
+            if (parsed.optBoolean("insecure_tls")) effectiveInsecure = true
+        }
+        headers.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) mergedHeaders[k.trim()] = v.trim()
+        }
+
         val body = JSONObject().apply {
-            put("url", url.trim())
+            put("url", targetUrl)
             if (rootId.isNotEmpty()) put("root_id", rootId)
             if (filename.isNotBlank()) put("filename", filename.trim())
             if (saveSubdir.isNotBlank()) put("save_subdir", saveSubdir.trim())
+            if (useSmartCategory != null) put("use_smart_category", useSmartCategory)
             if (engine.isNotEmpty()) put("engine", engine)
-            if (selectedVariant.isNotBlank()) {
-                if (engine == "ytdlp") put("ytdlp_format", selectedVariant)
-                else put("selected_variant", selectedVariant)
+            if (threads > 0) put("threads", threads)
+            if (speedLimit > 0) put("speed_limit", speedLimit)
+            if (mergedHeaders.isNotEmpty()) {
+                val hObj = JSONObject()
+                mergedHeaders.forEach { (k, v) -> hObj.put(k, v) }
+                put("headers", hObj)
             }
+            if (effectiveProxy.isNotEmpty()) put("proxy_url", effectiveProxy)
+            if (effectiveInsecure) put("insecure_tls", true)
+            if (outputFormat.isNotBlank()) put("output_format", outputFormat.trim())
+            val effectiveYtdlpFmt = ytdlpFormat.trim().ifEmpty {
+                if (engine == "ytdlp") selectedVariant.trim() else ""
+            }
+            if (effectiveYtdlpFmt.isNotEmpty()) {
+                put("ytdlp_format", effectiveYtdlpFmt)
+            } else if (selectedVariant.isNotBlank() && engine != "ytdlp") {
+                put("selected_variant", selectedVariant.trim())
+            }
+            if (ytdlpExtraArgs.isNotBlank()) put("ytdlp_extra_args", ytdlpExtraArgs.trim())
+            if (cookieId.isNotBlank()) put("cookie_id", cookieId.trim())
+            if (duplicatePolicy.isNotBlank()) put("duplicate_policy", duplicatePolicy.trim())
+            if (maxRetries > 0) put("max_retries", maxRetries)
+            if (allowSkipBadSegs != null) put("allow_skip_bad_segs", allowSkipBadSegs)
+            put("auto_start", autoStart)
             put("auto_cloud_mode", autoCloudMode)
             if (autoCloudMode == "enabled") {
                 if (cloudProfileId.isNotEmpty()) put("cloud_profile_id", cloudProfileId)
@@ -585,6 +696,10 @@ class DropDockApi {
         totalSegments = o.optInt("total_segments"),
         completedSegments = o.optInt("completed_segments"),
         cleanedSegments = o.optInt("cleaned_segments"),
+        speedLimit = o.optLong("speed_limit"),
+        proxyUrl = o.optString("proxy_url"),
+        ytdlpExtraArgs = o.optString("ytdlp_extra_args"),
+        customHeadersCount = o.optJSONObject("headers")?.length() ?: 0,
         errorMessage = o.optString("error_message"),
     )
 

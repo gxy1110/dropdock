@@ -195,6 +195,10 @@ CREATE TABLE IF NOT EXISTS download_tasks (
 	selected_variant TEXT NOT NULL DEFAULT '',
 	selected_audio TEXT NOT NULL DEFAULT '',
 	ytdlp_format TEXT NOT NULL DEFAULT '',
+	ytdlp_extra_args TEXT NOT NULL DEFAULT '',
+	cookie_id TEXT NOT NULL DEFAULT '',
+	duplicate_policy TEXT NOT NULL DEFAULT '',
+	max_retries INTEGER NOT NULL DEFAULT 0,
 	allow_skip_bad_segs INTEGER NOT NULL DEFAULT 1,
 	total_segments INTEGER NOT NULL DEFAULT 0,
 	completed_segments INTEGER NOT NULL DEFAULT 0,
@@ -373,6 +377,10 @@ CREATE INDEX IF NOT EXISTS idx_tg_history_dedup
 		`ALTER TABLE upload_sessions ADD COLUMN tg_profile_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE download_tasks ADD COLUMN auto_tg_mode TEXT NOT NULL DEFAULT 'default'`,
 		`ALTER TABLE download_tasks ADD COLUMN tg_profile_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE download_tasks ADD COLUMN ytdlp_extra_args TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE download_tasks ADD COLUMN cookie_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE download_tasks ADD COLUMN duplicate_policy TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE download_tasks ADD COLUMN max_retries INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, stmt := range alters {
 		if _, err := d.SQL.Exec(stmt); err != nil {

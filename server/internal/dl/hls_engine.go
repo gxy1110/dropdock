@@ -275,11 +275,16 @@ func (e *HLSEngine) downloadPlaylistSegments(
 		threads = 32
 	}
 
+	maxRetries := settings.MaxRetries
+	if task.MaxRetries > 0 {
+		maxRetries = task.MaxRetries
+	}
+
 	var initPath string
 	if pl.InitURI != "" {
 		initPath = filepath.Join(workDir, prefix+"_init.seg")
 		if fi, err := os.Stat(initPath); err != nil || fi.Size() == 0 {
-			raw, err := fetchBytesWithRetry(ctx, client, pl.InitURI, task.Headers, settings.DefaultUserAgent, 0, 0, settings.MaxRetries, e.globalLimiter, taskLimiter)
+			raw, err := fetchBytesWithRetry(ctx, client, pl.InitURI, task.Headers, settings.DefaultUserAgent, 0, 0, maxRetries, e.globalLimiter, taskLimiter)
 			if err != nil {
 				return nil, fmt.Errorf("failed to download fMP4 init segment: %w", err)
 			}
@@ -301,7 +306,7 @@ func (e *HLSEngine) downloadPlaylistSegments(
 		}
 		keyMu.Unlock()
 
-		raw, err := fetchBytesWithRetry(ctx, client, uri, task.Headers, settings.DefaultUserAgent, 0, 0, settings.MaxRetries, e.globalLimiter, taskLimiter)
+		raw, err := fetchBytesWithRetry(ctx, client, uri, task.Headers, settings.DefaultUserAgent, 0, 0, maxRetries, e.globalLimiter, taskLimiter)
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch AES key: %w", err)
 		}
@@ -350,7 +355,7 @@ func (e *HLSEngine) downloadPlaylistSegments(
 					continue
 				}
 
-				raw, err := fetchBytesWithRetry(segCtx, client, seg.URI, task.Headers, settings.DefaultUserAgent, seg.RangeStart, seg.RangeLen, settings.MaxRetries, e.globalLimiter, taskLimiter)
+				raw, err := fetchBytesWithRetry(segCtx, client, seg.URI, task.Headers, settings.DefaultUserAgent, seg.RangeStart, seg.RangeLen, maxRetries, e.globalLimiter, taskLimiter)
 				if err != nil {
 					if segCtx.Err() != nil {
 						return

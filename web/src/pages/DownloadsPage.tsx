@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   CloudUpload,
+  Cookie,
   Download,
   Eye,
   Film,
@@ -17,25 +18,50 @@ import {
   Search,
   Send,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
   Trash2,
+  X,
 } from 'lucide-react';
 import { FilePreviewModal, PreviewItem } from '../components/FilePreviewModal';
 import { OpenListBrowserModal } from '../components/OpenListBrowserModal';
 import { OpenListTransferModal } from '../components/OpenListTransferModal';
 import { TgPushModal } from '../components/TgPushModal';
 import {
+  AdvancedSettings,
   DownloadEngine,
   DownloadTask,
   OpenListProfile,
   ProbeResult,
+  SiteCookieItem,
   StorageRoot,
   TGProfile,
   api,
 } from '../lib/api';
 import { formatBytes, formatDuration, formatSpeed } from '../lib/format';
 import { useServerEvents } from '../lib/ws';
+
+interface HeaderRow {
+  key: string;
+  value: string;
+}
+
+const QUICK_HEADER_KEYS = new Set(['referer', 'user-agent', 'cookie', 'authorization']);
+
+const YTDLP_FORMAT_PRESETS = [
+  { label: '最高画质', value: 'bestvideo+bestaudio/best' },
+  { label: '1080P MP4', value: 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080]/best' },
+  { label: '720P', value: 'bestvideo[height<=720]+bestaudio/best[height<=720]' },
+  { label: '仅音频', value: 'bestaudio/best' },
+];
+
+const YTDLP_EXTRA_PRESETS = [
+  { label: '+ 嵌入中文字幕', snippet: '--write-subs --sub-langs "zh-Hans,zh-Hant,zh,en" --embed-subs' },
+  { label: '+ 仅提取 MP3', snippet: '-x --audio-format mp3 --audio-quality 0' },
+  { label: '+ 浏览器指纹伪装', snippet: '--impersonate chrome' },
+  { label: '+ 写入封面与元数据', snippet: '--embed-thumbnail --add-metadata' },
+];
 
 interface Props {
   onOpenCloudTransfers?: () => void;
@@ -47,6 +73,8 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
   const [roots, setRoots] = useState<StorageRoot[]>([]);
   const [profiles, setProfiles] = useState<OpenListProfile[]>([]);
   const [tgProfiles, setTgProfiles] = useState<TGProfile[]>([]);
+  const [siteCookies, setSiteCookies] = useState<SiteCookieItem[]>([]);
+  const [globalAdv, setGlobalAdv] = useState<AdvancedSettings | null>(null);
   const [filter, setFilter] = useState<'all' | 'active' | 'completed' | 'failed'>('all');
   const [loading, setLoading] = useState(false);
 
@@ -61,20 +89,38 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Task creation options
+  // Basic task options
   const [rootId, setRootId] = useState('');
   const [filename, setFilename] = useState('');
   const [saveSubdir, setSaveSubdir] = useState('');
   const [useSmartCategory, setUseSmartCategory] = useState(true);
+
+  // Per-task advanced options (only affect current download submission)
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [engine, setEngine] = useState<DownloadEngine>('auto');
-  const [outputFormat, setOutputFormat] = useState('mp4');
+  const [outputFormat, setOutputFormat] = useState<'' | 'mp4' | 'mkv' | 'ts'>('');
   const [selectedVariant, setSelectedVariant] = useState('');
   const [selectedAudio, setSelectedAudio] = useState('');
-  const [headers, setHeaders] = useState<Record<string, string>>({});
+  const [threads, setThreads] = useState<number>(0); // 0 = follow global default
+  const [speedLimitMBps, setSpeedLimitMBps] = useState<string>(''); // empty/0 = follow global
+  const [duplicatePolicy, setDuplicatePolicy] = useState<'' | 'rename' | 'overwrite' | 'skip'>('');
+  const [maxRetries, setMaxRetries] = useState<number>(0); // 0 = follow global
+  const [skipBadSegsMode, setSkipBadSegsMode] = useState<'default' | 'enabled' | 'disabled'>('default');
   const [proxyUrl, setProxyUrl] = useState('');
   const [insecureTls, setInsecureTls] = useState(false);
-  const [threads, setThreads] = useState(8);
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [startPaused, setStartPaused] = useState(false);
+
+  // Per-task HTTP headers & Cookie options
+  const [headerReferer, setHeaderReferer] = useState('');
+  const [headerUA, setHeaderUA] = useState('');
+  const [headerCookie, setHeaderCookie] = useState('');
+  const [headerAuth, setHeaderAuth] = useState('');
+  const [extraHeaders, setExtraHeaders] = useState<HeaderRow[]>([]);
+  const [cookieId, setCookieId] = useState(''); // '' = auto by domain, 'none' = disable, or site cookie id
+
+  // Per-task yt-dlp options
+  const [ytdlpFormat, setYtdlpFormat] = useState('');
+  const [ytdlpExtraArgs, setYtdlpExtraArgs] = useState('');
 
   // Per-task OpenList & Telegram auto-push override
   const [autoCloudMode, setAutoCloudMode] = useState<'default' | 'enabled' | 'disabled'>('default');
@@ -100,11 +146,13 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [dlRes, rootsRes, olRes, tgRes] = await Promise.all([
+      const [dlRes, rootsRes, olRes, tgRes, ckRes, advRes] = await Promise.all([
         api.listDownloads('all'),
         api.listRoots(),
         api.listOpenListProfiles().catch(() => ({ profiles: [] as OpenListProfile[] })),
         api.listTGProfiles().catch(() => ({ profiles: [] as TGProfile[] })),
+        api.listCookies().catch(() => ({ cookies: [] as SiteCookieItem[] })),
+        api.getAdvancedSettings().catch(() => null),
       ]);
       setTasks(dlRes.tasks || []);
       setRoots(rootsRes.roots || []);
@@ -119,12 +167,115 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
       const enabledTg = (tgRes.profiles || []).filter((p) => p.enabled);
       setTgProfiles(enabledTg);
       setTgProfileId((prev) => prev || enabledTg.find((p) => p.is_default)?.id || enabledTg[0]?.id || '');
+      setSiteCookies(ckRes.cookies || []);
+      if (advRes?.settings) setGlobalAdv(advRes.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载离线下载列表失败');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const buildRequestHeaders = useCallback((): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const row of extraHeaders) {
+      const k = row.key.trim();
+      const v = row.value.trim();
+      if (k && v) out[k] = v;
+    }
+    if (headerReferer.trim()) out['Referer'] = headerReferer.trim();
+    if (headerUA.trim()) out['User-Agent'] = headerUA.trim();
+    if (headerCookie.trim()) out['Cookie'] = headerCookie.trim();
+    if (headerAuth.trim()) out['Authorization'] = headerAuth.trim();
+    return out;
+  }, [extraHeaders, headerAuth, headerCookie, headerReferer, headerUA]);
+
+  const applyParsedHeaders = useCallback((parsedHeaders?: Record<string, string>) => {
+    if (!parsedHeaders) return;
+    const extras: HeaderRow[] = [];
+    for (const [k, v] of Object.entries(parsedHeaders)) {
+      const lk = k.trim().toLowerCase();
+      if (!lk || !v) continue;
+      if (lk === 'referer') setHeaderReferer(v);
+      else if (lk === 'user-agent') setHeaderUA(v);
+      else if (lk === 'cookie') setHeaderCookie(v);
+      else if (lk === 'authorization') setHeaderAuth(v);
+      else if (!QUICK_HEADER_KEYS.has(lk)) extras.push({ key: k.trim(), value: v });
+    }
+    setExtraHeaders(extras);
+  }, []);
+
+  const resetAdvancedOptions = useCallback(() => {
+    setFilename('');
+    setEngine('auto');
+    setOutputFormat('');
+    setThreads(0);
+    setSpeedLimitMBps('');
+    setDuplicatePolicy('');
+    setMaxRetries(0);
+    setSkipBadSegsMode('default');
+    setProxyUrl('');
+    setInsecureTls(false);
+    setStartPaused(false);
+    setHeaderReferer('');
+    setHeaderUA('');
+    setHeaderCookie('');
+    setHeaderAuth('');
+    setExtraHeaders([]);
+    setCookieId('');
+    setYtdlpFormat('');
+    setYtdlpExtraArgs('');
+  }, []);
+
+  const parsedSpeedLimitBytes = useMemo(() => {
+    const n = Number(speedLimitMBps);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.round(n * 1024 * 1024);
+  }, [speedLimitMBps]);
+
+  const customAdvancedCount = useMemo(() => {
+    let count = 0;
+    if (filename.trim()) count++;
+    if (engine !== 'auto') count++;
+    if (outputFormat !== '') count++;
+    if (threads > 0) count++;
+    if (parsedSpeedLimitBytes > 0) count++;
+    if (duplicatePolicy !== '') count++;
+    if (maxRetries > 0) count++;
+    if (skipBadSegsMode !== 'default') count++;
+    if (proxyUrl.trim()) count++;
+    if (insecureTls) count++;
+    if (startPaused) count++;
+    if (headerReferer.trim()) count++;
+    if (headerUA.trim()) count++;
+    if (headerCookie.trim()) count++;
+    if (headerAuth.trim()) count++;
+    count += extraHeaders.filter((r) => r.key.trim() && r.value.trim()).length;
+    if (cookieId !== '') count++;
+    if (ytdlpFormat.trim()) count++;
+    if (ytdlpExtraArgs.trim()) count++;
+    return count;
+  }, [
+    cookieId,
+    duplicatePolicy,
+    engine,
+    extraHeaders,
+    filename,
+    headerAuth,
+    headerCookie,
+    headerReferer,
+    headerUA,
+    insecureTls,
+    maxRetries,
+    outputFormat,
+    parsedSpeedLimitBytes,
+    proxyUrl,
+    skipBadSegsMode,
+    startPaused,
+    threads,
+    ytdlpExtraArgs,
+    ytdlpFormat,
+  ]);
 
   useEffect(() => {
     loadAll();
@@ -148,7 +299,7 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
 
   const applyProbe = (res: ProbeResult) => {
     setProbeRes(res);
-    setFilename(res.filename || '');
+    setFilename((prev) => prev.trim() || res.filename || '');
     setEngine(res.engine || 'auto');
     if (res.variants && res.variants.length > 0) {
       setSelectedVariant(res.engine === 'ytdlp' ? res.variants[0].id : res.variants[0].url || res.variants[0].id);
@@ -169,26 +320,33 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
     setError('');
     setNotice('');
     try {
+      const currentHeaders = buildRequestHeaders();
       if (raw.toLowerCase().startsWith('curl ')) {
         const parsed = await api.parseCurl(raw);
         setUrlInput(parsed.url);
-        setHeaders(parsed.headers || {});
+        applyParsedHeaders(parsed.headers);
         if (parsed.proxy_url) setProxyUrl(parsed.proxy_url);
         if (parsed.insecure_tls) setInsecureTls(true);
+        const mergedHeaders = { ...currentHeaders, ...(parsed.headers || {}) };
         const res = await api.probeDownload({
           url: parsed.url,
-          headers: parsed.headers,
-          proxy_url: parsed.proxy_url || proxyUrl || undefined,
+          headers: Object.keys(mergedHeaders).length ? mergedHeaders : undefined,
+          proxy_url: parsed.proxy_url || proxyUrl.trim() || undefined,
           insecure_tls: parsed.insecure_tls || insecureTls,
+          force_engine: engine === 'auto' ? undefined : engine,
+          cookie_id: cookieId || undefined,
+          ytdlp_extra_args: ytdlpExtraArgs.trim() || undefined,
         });
         applyProbe(res);
       } else {
         const res = await api.probeDownload({
           url: raw,
-          headers: Object.keys(headers).length ? headers : undefined,
-          proxy_url: proxyUrl || undefined,
+          headers: Object.keys(currentHeaders).length ? currentHeaders : undefined,
+          proxy_url: proxyUrl.trim() || undefined,
           insecure_tls: insecureTls,
           force_engine: engine === 'auto' ? undefined : engine,
+          cookie_id: cookieId || undefined,
+          ytdlp_extra_args: ytdlpExtraArgs.trim() || undefined,
         });
         applyProbe(res);
       }
@@ -206,16 +364,20 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
     try {
       const parsed = await api.parseCurl(curlInput.trim());
       setUrlInput(parsed.url);
-      setHeaders(parsed.headers || {});
+      applyParsedHeaders(parsed.headers);
       if (parsed.proxy_url) setProxyUrl(parsed.proxy_url);
       if (parsed.insecure_tls) setInsecureTls(true);
       setInputMode('single');
-      setNotice(`已解析 cURL：提取了 ${Object.keys(parsed.headers || {}).length} 个请求头`);
+      setShowAdvanced(true);
+      setNotice(`已解析 cURL：提取了 ${Object.keys(parsed.headers || {}).length} 个请求头，已同步至高级设置`);
       const res = await api.probeDownload({
         url: parsed.url,
         headers: parsed.headers,
-        proxy_url: parsed.proxy_url || proxyUrl || undefined,
+        proxy_url: parsed.proxy_url || proxyUrl.trim() || undefined,
         insecure_tls: parsed.insecure_tls || insecureTls,
+        force_engine: engine === 'auto' ? undefined : engine,
+        cookie_id: cookieId || undefined,
+        ytdlp_extra_args: ytdlpExtraArgs.trim() || undefined,
       });
       applyProbe(res);
     } catch (err) {
@@ -234,12 +396,18 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
     setNotice('');
     try {
       let targetUrl = raw;
-      let reqHeaders = headers;
+      let reqHeaders = buildRequestHeaders();
+      let reqProxy = proxyUrl.trim();
+      let reqInsecure = insecureTls;
       if (raw.toLowerCase().startsWith('curl ')) {
         const parsed = await api.parseCurl(raw);
         targetUrl = parsed.url;
-        reqHeaders = parsed.headers || {};
+        reqHeaders = { ...(parsed.headers || {}), ...reqHeaders };
+        if (!reqProxy && parsed.proxy_url) reqProxy = parsed.proxy_url;
+        if (parsed.insecure_tls) reqInsecure = true;
       }
+      const effectiveYtdlpFmt =
+        ytdlpFormat.trim() || (engine === 'ytdlp' ? selectedVariant.trim() : '');
       await api.createDownload({
         url: targetUrl,
         engine,
@@ -247,14 +415,21 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
         filename: filename.trim() || undefined,
         save_subdir: saveSubdir.trim() || undefined,
         use_smart_category: useSmartCategory,
-        threads,
+        threads: threads > 0 ? threads : undefined,
+        speed_limit: parsedSpeedLimitBytes > 0 ? parsedSpeedLimitBytes : undefined,
         headers: Object.keys(reqHeaders).length ? reqHeaders : undefined,
-        proxy_url: proxyUrl.trim() || undefined,
-        insecure_tls: insecureTls,
-        output_format: outputFormat,
+        proxy_url: reqProxy || undefined,
+        insecure_tls: reqInsecure,
+        output_format: outputFormat || undefined,
         selected_variant: engine !== 'ytdlp' ? selectedVariant || undefined : undefined,
         selected_audio: selectedAudio || undefined,
-        ytdlp_format: engine === 'ytdlp' ? selectedVariant || undefined : undefined,
+        ytdlp_format: effectiveYtdlpFmt || undefined,
+        ytdlp_extra_args: ytdlpExtraArgs.trim() || undefined,
+        cookie_id: cookieId || undefined,
+        duplicate_policy: duplicatePolicy || undefined,
+        max_retries: maxRetries > 0 ? maxRetries : undefined,
+        allow_skip_bad_segs: skipBadSegsMode === 'default' ? undefined : skipBadSegsMode === 'enabled',
+        auto_start: !startPaused,
         auto_cloud_mode: autoCloudMode,
         cloud_profile_id: autoCloudMode === 'enabled' ? cloudProfileId || undefined : undefined,
         cloud_target_dir: autoCloudMode === 'enabled' ? cloudTargetDir.trim() || undefined : undefined,
@@ -264,8 +439,7 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
       setUrlInput('');
       setFilename('');
       setProbeRes(null);
-      setHeaders({});
-      setNotice('已创建离线下载任务并开始调度');
+      setNotice(startPaused ? '已创建离线下载任务（处于暂停状态，可在列表手动开始）' : '已创建离线下载任务并开始调度');
     } catch (err) {
       setError(err instanceof Error ? err.message : '创建任务失败');
     } finally {
@@ -283,13 +457,26 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
     setError('');
     setNotice('');
     try {
+      const reqHeaders = buildRequestHeaders();
       const res = await api.batchCreateDownloads({
         urls,
+        engine,
         root_id: rootId || undefined,
         save_subdir: saveSubdir.trim() || undefined,
         use_smart_category: useSmartCategory,
-        threads,
-        output_format: outputFormat,
+        threads: threads > 0 ? threads : undefined,
+        speed_limit: parsedSpeedLimitBytes > 0 ? parsedSpeedLimitBytes : undefined,
+        headers: Object.keys(reqHeaders).length ? reqHeaders : undefined,
+        proxy_url: proxyUrl.trim() || undefined,
+        insecure_tls: insecureTls,
+        output_format: outputFormat || undefined,
+        ytdlp_format: ytdlpFormat.trim() || undefined,
+        ytdlp_extra_args: ytdlpExtraArgs.trim() || undefined,
+        cookie_id: cookieId || undefined,
+        duplicate_policy: duplicatePolicy || undefined,
+        max_retries: maxRetries > 0 ? maxRetries : undefined,
+        allow_skip_bad_segs: skipBadSegsMode === 'default' ? undefined : skipBadSegsMode === 'enabled',
+        auto_start: !startPaused,
         auto_cloud_mode: autoCloudMode,
         cloud_profile_id: autoCloudMode === 'enabled' ? cloudProfileId || undefined : undefined,
         cloud_target_dir: autoCloudMode === 'enabled' ? cloudTargetDir.trim() || undefined : undefined,
@@ -365,9 +552,19 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
           <button
             type="button"
             onClick={() => setShowAdvanced((v) => !v)}
-            className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-indigo-600"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+              showAdvanced || customAdvancedCount > 0
+                ? 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900 dark:bg-indigo-950/50 dark:text-indigo-300'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+            }`}
           >
-            高级选项与云盘自动转存
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            高级设置
+            {customAdvancedCount > 0 && (
+              <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                {customAdvancedCount}
+              </span>
+            )}
             {showAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
         </div>
@@ -542,9 +739,10 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
                   <span className="text-xs font-medium text-slate-500">封装容器</span>
                   <select
                     value={outputFormat}
-                    onChange={(e) => setOutputFormat(e.target.value)}
+                    onChange={(e) => setOutputFormat(e.target.value as '' | 'mp4' | 'mkv' | 'ts')}
                     className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
                   >
+                    <option value="">跟随全局 ({(globalAdv?.default_stream_format || 'mp4').toUpperCase()})</option>
                     <option value="mp4">MP4（推荐）</option>
                     <option value="mkv">MKV（兼容性强）</option>
                     <option value="ts">TS（原始流）</option>
@@ -681,55 +879,347 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
           </div>
         )}
 
-        {/* Advanced Options */}
+        {/* Advanced Options (Per-task custom parameters) */}
         {showAdvanced && (
-          <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-4 dark:border-slate-800 dark:bg-slate-800/40">
-            <label className="space-y-1">
-              <span className="text-xs font-medium text-slate-500">强制下载引擎</span>
-              <select
-                value={engine}
-                onChange={(e) => setEngine(e.target.value as DownloadEngine)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-              >
-                <option value="auto">自动识别 (推荐)</option>
-                <option value="http">HTTP 多线程</option>
-                <option value="hls">HLS (m3u8)</option>
-                <option value="dash">DASH (mpd)</option>
-                <option value="ytdlp">yt-dlp (视频站)</option>
-              </select>
-            </label>
+          <div className="space-y-4 rounded-2xl border border-indigo-200/80 bg-slate-50/80 p-4 dark:border-indigo-900/50 dark:bg-slate-800/40">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5 dark:border-slate-700/70">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  当前任务高级参数（单链 / 批量共用，不影响全局默认设置）
+                </span>
+              </div>
+              {customAdvancedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={resetAdvancedOptions}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  重置默认 ({customAdvancedCount})
+                </button>
+              )}
+            </div>
 
-            <label className="space-y-1">
-              <span className="text-xs font-medium text-slate-500">并发线程数 (1-32)</span>
-              <input
-                type="number"
-                min={1}
-                max={32}
-                value={threads}
-                onChange={(e) => setThreads(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-              />
-            </label>
+            {/* Section 1: Basic & Transfer Controls */}
+            <div className="space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                1. 基础与传输控制
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {inputMode !== 'batch' && (
+                  <label className="space-y-1">
+                    <span className="text-xs font-medium text-slate-500">自定义保存文件名（可选）</span>
+                    <input
+                      value={filename}
+                      onChange={(e) => setFilename(e.target.value)}
+                      placeholder="留空由嗅探器自动识别"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </label>
+                )}
 
-            <label className="space-y-1">
-              <span className="text-xs font-medium text-slate-500">单独代理 URL（可选）</span>
-              <input
-                value={proxyUrl}
-                onChange={(e) => setProxyUrl(e.target.value)}
-                placeholder="http://127.0.0.1:7890"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
-              />
-            </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">强制下载引擎</span>
+                  <select
+                    value={engine}
+                    onChange={(e) => setEngine(e.target.value as DownloadEngine)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <option value="auto">自动识别 (推荐)</option>
+                    <option value="http">HTTP 多线程</option>
+                    <option value="hls">HLS (m3u8)</option>
+                    <option value="dash">DASH (mpd)</option>
+                    <option value="ytdlp">yt-dlp (视频站)</option>
+                  </select>
+                </label>
 
-            <label className="flex cursor-pointer items-center gap-2 self-end pb-1.5 text-xs text-slate-600 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={insecureTls}
-                onChange={(e) => setInsecureTls(e.target.checked)}
-                className="h-4 w-4 rounded text-indigo-600"
-              />
-              跳过 TLS 证书校验
-            </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">
+                    并发线程数 (0 跟随全局 {globalAdv?.default_threads ?? 8})
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={32}
+                    value={threads}
+                    onChange={(e) => setThreads(Math.max(0, Math.min(32, Number(e.target.value) || 0)))}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">单任务限速 (MB/s，留空跟随全局)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    value={speedLimitMBps}
+                    onChange={(e) => setSpeedLimitMBps(e.target.value)}
+                    placeholder="0 或留空为不限"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">流媒体封装容器</span>
+                  <select
+                    value={outputFormat}
+                    onChange={(e) => setOutputFormat(e.target.value as '' | 'mp4' | 'mkv' | 'ts')}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <option value="">跟随全局 ({(globalAdv?.default_stream_format || 'mp4').toUpperCase()})</option>
+                    <option value="mp4">MP4（推荐）</option>
+                    <option value="mkv">MKV（兼容性强）</option>
+                    <option value="ts">TS（原始流）</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">同名文件冲突策略</span>
+                  <select
+                    value={duplicatePolicy}
+                    onChange={(e) => setDuplicatePolicy(e.target.value as '' | 'rename' | 'overwrite' | 'skip')}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <option value="">跟随全局</option>
+                    <option value="rename">自动重命名</option>
+                    <option value="overwrite">覆盖已有文件</option>
+                    <option value="skip">跳过同名文件</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">
+                    最大重试次数 (0 跟随全局 {globalAdv?.max_retries ?? 4})
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={20}
+                    value={maxRetries}
+                    onChange={(e) => setMaxRetries(Math.max(0, Math.min(20, Number(e.target.value) || 0)))}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">HLS 坏切片容错</span>
+                  <select
+                    value={skipBadSegsMode}
+                    onChange={(e) => setSkipBadSegsMode(e.target.value as 'default' | 'enabled' | 'disabled')}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <option value="default">跟随全局</option>
+                    <option value="enabled">允许跳过少量坏切片</option>
+                    <option value="disabled">严格完整（不跳过）</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-xs font-medium text-slate-500">单独代理 URL（HTTP / SOCKS5，留空跟随全局）</span>
+                  <input
+                    value={proxyUrl}
+                    onChange={(e) => setProxyUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+
+                <div className="flex flex-wrap items-center gap-4 self-end pb-1.5 sm:col-span-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={insecureTls}
+                      onChange={(e) => setInsecureTls(e.target.checked)}
+                      className="h-4 w-4 rounded text-indigo-600"
+                    />
+                    跳过 TLS 证书校验
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={startPaused}
+                      onChange={(e) => setStartPaused(e.target.checked)}
+                      className="h-4 w-4 rounded text-indigo-600"
+                    />
+                    添加后先暂停（稍后手动开始）
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Section 2: HTTP Headers & Authentication / Site Cookies */}
+            <div className="space-y-2.5 border-t border-slate-200/80 pt-3 dark:border-slate-700/70">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <Cookie className="h-3.5 w-3.5 text-amber-500" />
+                  2. 请求头与身份认证（防盗链 / Cookie）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExtraHeaders((prev) => [...prev, { key: '', value: '' }])}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                >
+                  <Plus className="h-3 w-3" />
+                  添加自定义 Header
+                </button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">Referer</span>
+                  <input
+                    value={headerReferer}
+                    onChange={(e) => setHeaderReferer(e.target.value)}
+                    placeholder="https://example.com/"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">User-Agent（留空用全局默认）</span>
+                  <input
+                    value={headerUA}
+                    onChange={(e) => setHeaderUA(e.target.value)}
+                    placeholder="Mozilla/5.0 ..."
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">站点 Cookie 文件（yt-dlp）</span>
+                  <select
+                    value={cookieId}
+                    onChange={(e) => setCookieId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <option value="">自动按域名匹配（默认）</option>
+                    <option value="none">本次禁用站点 Cookie</option>
+                    {siteCookies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.domain})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1 sm:col-span-2 lg:col-span-2">
+                  <span className="text-xs font-medium text-slate-500">Cookie 请求头（可选，适用于 HTTP / HLS / yt-dlp）</span>
+                  <input
+                    value={headerCookie}
+                    onChange={(e) => setHeaderCookie(e.target.value)}
+                    placeholder="key1=value1; key2=value2"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-medium text-slate-500">Authorization（Bearer / Basic）</span>
+                  <input
+                    value={headerAuth}
+                    onChange={(e) => setHeaderAuth(e.target.value)}
+                    placeholder="Bearer xxxxx"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+              </div>
+
+              {extraHeaders.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  {extraHeaders.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        value={row.key}
+                        onChange={(e) =>
+                          setExtraHeaders((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, key: e.target.value } : item)),
+                          )
+                        }
+                        placeholder="Header 名称（如 Origin / X-Token）"
+                        className="w-44 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <input
+                        value={row.value}
+                        onChange={(e) =>
+                          setExtraHeaders((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, value: e.target.value } : item)),
+                          )
+                        }
+                        placeholder="Header 值"
+                        className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setExtraHeaders((prev) => prev.filter((_, i) => i !== idx))}
+                        title="移除此请求头"
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Section 3: yt-dlp Advanced Parameters */}
+            <div className="space-y-2.5 border-t border-slate-200/80 pt-3 dark:border-slate-700/70">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                3. yt-dlp 进阶参数（视频站专用）
+              </div>
+              <div className="grid gap-3 lg:grid-cols-2">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-slate-500">自定义格式表达式（-f，留空使用嗅探或默认最佳）</span>
+                  <input
+                    value={ytdlpFormat}
+                    onChange={(e) => setYtdlpFormat(e.target.value)}
+                    placeholder="例如 bestvideo[height<=1080]+bestaudio/best"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {YTDLP_FORMAT_PRESETS.map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => setYtdlpFormat(p.value)}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-slate-500">
+                    附加 yt-dlp 命令行参数（支持引号，禁止 --exec / -o / -P）
+                  </span>
+                  <input
+                    value={ytdlpExtraArgs}
+                    onChange={(e) => setYtdlpExtraArgs(e.target.value)}
+                    placeholder='--write-subs --sub-langs "zh-Hans,en" --embed-subs'
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {YTDLP_EXTRA_PRESETS.map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() =>
+                          setYtdlpExtraArgs((prev) =>
+                            prev.includes(p.snippet) ? prev : prev.trim() ? `${prev.trim()} ${p.snippet}` : p.snippet,
+                          )
+                        }
+                        className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -800,6 +1290,29 @@ export const DownloadsPage: React.FC<Props> = ({ onOpenCloudTransfers, onOpenTGT
                           已清洗 {task.cleaned_segments} 伪装切片
                         </span>
                       ) : null}
+                      {task.speed_limit > 0 && (
+                        <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+                          限速 {formatSpeed(task.speed_limit)}
+                        </span>
+                      )}
+                      {task.proxy_url && (
+                        <span className="rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950 dark:text-sky-300">
+                          自定义代理
+                        </span>
+                      )}
+                      {task.headers && Object.keys(task.headers).length > 0 && (
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {Object.keys(task.headers).length} 个自定义头
+                        </span>
+                      )}
+                      {task.ytdlp_extra_args && (
+                        <span
+                          title={task.ytdlp_extra_args}
+                          className="rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+                        >
+                          自定义 yt-dlp 参数
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 tabular-nums dark:text-slate-400">
                       <span className="font-mono">

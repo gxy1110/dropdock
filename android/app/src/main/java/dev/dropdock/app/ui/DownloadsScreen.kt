@@ -1,7 +1,14 @@
 package dev.dropdock.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,10 +22,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,36 +43,45 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import dev.daji.designkit.ui.DkBottomSheet
 import dev.daji.designkit.ui.DkButton
 import dev.daji.designkit.ui.DkButtonVariant
 import dev.daji.designkit.ui.DkCard
 import dev.daji.designkit.ui.DkChipGroup
 import dev.daji.designkit.ui.DkChromeState
+import dev.daji.designkit.ui.DkDivider
 import dev.daji.designkit.ui.DkEmptyState
 import dev.daji.designkit.ui.DkErrorState
+import dev.daji.designkit.ui.DkFilterChip
 import dev.daji.designkit.ui.DkFormField
 import dev.daji.designkit.ui.DkGroupItem
+import dev.daji.designkit.ui.DkIcon
 import dev.daji.designkit.ui.DkIconButton
 import dev.daji.designkit.ui.DkLoadingIndicator
 import dev.daji.designkit.ui.DkProgressBar
+import dev.daji.designkit.ui.DkRow
 import dev.daji.designkit.ui.DkScreen
 import dev.daji.designkit.ui.DkSegmented
 import dev.daji.designkit.ui.DkSpacing
 import dev.daji.designkit.ui.DkStatusTag
+import dev.daji.designkit.ui.DkSwitchRow
 import dev.daji.designkit.ui.DkTabRow
 import dev.daji.designkit.ui.DkText
+import dev.daji.designkit.ui.DkTextArea
 import dev.daji.designkit.ui.DkTextStyle
 import dev.daji.designkit.ui.dkColors
 import dev.dropdock.app.model.DownloadProbeResult
 import dev.dropdock.app.model.DownloadTaskItem
 import dev.dropdock.app.model.OpenListProfileItem
 import dev.dropdock.app.model.ServerNode
+import dev.dropdock.app.model.SiteCookieItem
 import dev.dropdock.app.model.StorageRoot
 import dev.dropdock.app.model.TGProfileItem
 import dev.dropdock.app.net.DropDockApi
 import dev.dropdock.app.util.Formatters
 import kotlinx.coroutines.launch
+import kotlin.math.roundToLong
 
 @Composable
 fun DownloadsScreen(
@@ -70,6 +89,7 @@ fun DownloadsScreen(
     roots: List<StorageRoot>,
     openListProfiles: List<OpenListProfileItem>,
     tgProfiles: List<TGProfileItem>,
+    siteCookies: List<SiteCookieItem> = emptyList(),
     tasks: List<DownloadTaskItem>,
     loading: Boolean,
     error: String?,
@@ -114,8 +134,107 @@ fun DownloadsScreen(
     var selectedTgProfileId by remember(tgProfiles) {
         mutableStateOf((tgProfiles.firstOrNull { it.enabled && it.isDefault } ?: tgProfiles.firstOrNull { it.enabled })?.id.orEmpty())
     }
+
+    // Per-task advanced download parameters
+    var showAdvanced by remember { mutableStateOf(false) }
+    var engine by remember { mutableStateOf("auto") }
+    var threadsText by remember { mutableStateOf("") }
+    var speedLimitMbText by remember { mutableStateOf("") }
+    var outputFormat by remember { mutableStateOf("") } // "" | mp4 | mkv | ts
+    var duplicatePolicy by remember { mutableStateOf("") } // "" | rename | overwrite | skip
+    var maxRetriesText by remember { mutableStateOf("") }
+    var skipBadSegsMode by remember { mutableStateOf("default") } // default | enabled | disabled
+    var proxyUrl by remember { mutableStateOf("") }
+    var useSmartCategory by remember { mutableStateOf(true) }
+    var insecureTls by remember { mutableStateOf(false) }
+    var startPaused by remember { mutableStateOf(false) }
+    var headerReferer by remember { mutableStateOf("") }
+    var headerUa by remember { mutableStateOf("") }
+    var headerCookie by remember { mutableStateOf("") }
+    var headerAuth by remember { mutableStateOf("") }
+    var extraHeadersText by remember { mutableStateOf("") }
+    var selectedCookieId by remember { mutableStateOf("") } // "" | none | ck_xxx
+    var ytdlpFormat by remember { mutableStateOf("") }
+    var ytdlpExtraArgs by remember { mutableStateOf("") }
+
     var sheetError by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
+
+    fun buildHeadersMap(): Map<String, String> {
+        val map = linkedMapOf<String, String>()
+        extraHeadersText.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            val idx = trimmed.indexOf(':')
+            if (idx > 0) {
+                val k = trimmed.substring(0, idx).trim()
+                val v = trimmed.substring(idx + 1).trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
+            }
+        }
+        if (headerReferer.isNotBlank()) map["Referer"] = headerReferer.trim()
+        if (headerUa.isNotBlank()) map["User-Agent"] = headerUa.trim()
+        if (headerCookie.isNotBlank()) map["Cookie"] = headerCookie.trim()
+        if (headerAuth.isNotBlank()) map["Authorization"] = headerAuth.trim()
+        return map
+    }
+
+    fun resetAdvanced() {
+        engine = "auto"
+        threadsText = ""
+        speedLimitMbText = ""
+        outputFormat = ""
+        duplicatePolicy = ""
+        maxRetriesText = ""
+        skipBadSegsMode = "default"
+        proxyUrl = ""
+        useSmartCategory = true
+        insecureTls = false
+        startPaused = false
+        headerReferer = ""
+        headerUa = ""
+        headerCookie = ""
+        headerAuth = ""
+        extraHeadersText = ""
+        selectedCookieId = ""
+        ytdlpFormat = ""
+        ytdlpExtraArgs = ""
+    }
+
+    val parsedThreads = threadsText.trim().toIntOrNull()?.coerceIn(0, 32) ?: 0
+    val parsedSpeedBytes = speedLimitMbText.trim().toDoubleOrNull()?.takeIf { it > 0.0 }
+        ?.let { (it * 1024.0 * 1024.0).roundToLong() } ?: 0L
+    val parsedRetries = maxRetriesText.trim().toIntOrNull()?.coerceIn(0, 20) ?: 0
+    val customAdvancedCount = remember(
+        engine, parsedThreads, parsedSpeedBytes, outputFormat, duplicatePolicy,
+        parsedRetries, skipBadSegsMode, proxyUrl, useSmartCategory, insecureTls, startPaused,
+        headerReferer, headerUa, headerCookie, headerAuth, extraHeadersText,
+        selectedCookieId, ytdlpFormat, ytdlpExtraArgs,
+    ) {
+        var c = 0
+        if (engine != "auto") c++
+        if (parsedThreads > 0) c++
+        if (parsedSpeedBytes > 0L) c++
+        if (outputFormat.isNotEmpty()) c++
+        if (duplicatePolicy.isNotEmpty()) c++
+        if (parsedRetries > 0) c++
+        if (skipBadSegsMode != "default") c++
+        if (proxyUrl.isNotBlank()) c++
+        if (!useSmartCategory) c++
+        if (insecureTls) c++
+        if (startPaused) c++
+        if (headerReferer.isNotBlank()) c++
+        if (headerUa.isNotBlank()) c++
+        if (headerCookie.isNotBlank()) c++
+        if (headerAuth.isNotBlank()) c++
+        c += extraHeadersText.lineSequence().count { ln ->
+            val idx = ln.indexOf(':')
+            idx > 0 && ln.substring(0, idx).isNotBlank() && ln.substring(idx + 1).isNotBlank()
+        }
+        if (selectedCookieId.isNotEmpty()) c++
+        if (ytdlpFormat.isNotBlank()) c++
+        if (ytdlpExtraArgs.isNotBlank()) c++
+        c
+    }
 
     LaunchedEffect(prefilledUrl) {
         if (!prefilledUrl.isNullOrBlank()) {
@@ -298,10 +417,23 @@ fun DownloadsScreen(
                     scope.launch {
                         probing = true
                         sheetError = null
-                        runCatching { api.probeDownload(node.activeUrl, node.token, urlText) }
+                        runCatching {
+                            api.probeDownload(
+                                baseUrl = node.activeUrl,
+                                token = node.token,
+                                rawUrl = urlText,
+                                headers = buildHeadersMap(),
+                                proxyUrl = proxyUrl,
+                                insecureTls = insecureTls,
+                                forceEngine = engine,
+                                cookieId = selectedCookieId,
+                                ytdlpExtraArgs = ytdlpExtraArgs,
+                            )
+                        }
                             .onSuccess { res ->
                                 probeRes = res
-                                customName = res.filename
+                                if (customName.isBlank()) customName = res.filename
+                                if (res.engine.isNotBlank()) engine = res.engine
                                 selectedVariant = res.variants.firstOrNull()?.let { v ->
                                     if (res.engine == "ytdlp") v.id else v.url.ifEmpty { v.id }
                                 }.orEmpty()
@@ -321,6 +453,7 @@ fun DownloadsScreen(
                         submitting = true
                         sheetError = null
                         runCatching {
+                            val effectiveEngine = if (engine != "auto") engine else (probeRes?.engine ?: "auto")
                             api.createDownload(
                                 baseUrl = node.activeUrl,
                                 token = node.token,
@@ -328,8 +461,26 @@ fun DownloadsScreen(
                                 rootId = selectedRootId,
                                 filename = customName,
                                 saveSubdir = saveSubdir,
-                                engine = probeRes?.engine ?: "auto",
+                                useSmartCategory = useSmartCategory,
+                                engine = effectiveEngine,
                                 selectedVariant = selectedVariant,
+                                threads = parsedThreads,
+                                speedLimit = parsedSpeedBytes,
+                                headers = buildHeadersMap(),
+                                proxyUrl = proxyUrl,
+                                insecureTls = insecureTls,
+                                outputFormat = outputFormat,
+                                ytdlpFormat = ytdlpFormat,
+                                ytdlpExtraArgs = ytdlpExtraArgs,
+                                cookieId = selectedCookieId,
+                                duplicatePolicy = duplicatePolicy,
+                                maxRetries = parsedRetries,
+                                allowSkipBadSegs = when (skipBadSegsMode) {
+                                    "enabled" -> true
+                                    "disabled" -> false
+                                    else -> null
+                                },
+                                autoStart = !startPaused,
                                 autoCloudMode = autoCloudMode,
                                 cloudProfileId = selectedCloudProfileId,
                                 cloudTargetDir = cloudTargetDir,
@@ -465,6 +616,284 @@ fun DownloadsScreen(
             }
         }
 
+        // Collapsible Per-Task Advanced Settings
+        Spacer(Modifier.height(DkSpacing.md))
+        DkCard(
+            containerColor = if (showAdvanced || customAdvancedCount > 0) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainer,
+            contentPadding = PaddingValues(0.dp),
+        ) {
+            DkRow(
+                title = if (customAdvancedCount > 0) "高级设置（已自定义 $customAdvancedCount 项）" else "高级设置",
+                summary = "仅作用于本次下载：引擎 / 限速 / 请求头 / Cookie / yt-dlp 参数",
+                leadingIcon = Icons.Rounded.Tune,
+                trailing = {
+                    DkIcon(
+                        imageVector = if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        tint = colors.onSurfaceVariant,
+                    )
+                },
+                onClick = { showAdvanced = !showAdvanced },
+                showArrow = false,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showAdvanced,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = DkSpacing.sm)) {
+                if (customAdvancedCount > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        DkButton(
+                            text = "重置高级参数 ($customAdvancedCount)",
+                            variant = DkButtonVariant.Text,
+                            onClick = { resetAdvanced() },
+                        )
+                    }
+                }
+
+                // Group 1: Transfer & Engine Controls
+                DkCard(containerColor = colors.surfaceContainer) {
+                    DkText("1. 基础与传输控制", style = DkTextStyle.Subtitle)
+                    Spacer(Modifier.height(DkSpacing.sm))
+
+                    DkText("强制下载引擎", style = DkTextStyle.Caption, color = colors.onSurfaceVariant)
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    val engineOpts = listOf(
+                        "auto" to "自动",
+                        "http" to "HTTP",
+                        "hls" to "HLS",
+                        "dash" to "DASH",
+                        "ytdlp" to "yt-dlp",
+                    )
+                    DkChipGroup(
+                        options = engineOpts,
+                        selected = engineOpts.firstOrNull { it.first == engine } ?: engineOpts.first(),
+                        onSelect = { engine = it.first },
+                        label = { it.second },
+                    )
+
+                    Spacer(Modifier.height(DkSpacing.sm))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(DkSpacing.sm),
+                    ) {
+                        DkFormField(
+                            label = "并发线程 (1–32)",
+                            value = threadsText,
+                            onValueChange = { threadsText = it.filter { ch -> ch.isDigit() } },
+                            hint = "留空跟随全局",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DkFormField(
+                            label = "限速 (MB/s)",
+                            value = speedLimitMbText,
+                            onValueChange = { speedLimitMbText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            hint = "留空不限速",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    Spacer(Modifier.height(DkSpacing.sm))
+                    DkText("封装容器（流媒体）", style = DkTextStyle.Caption, color = colors.onSurfaceVariant)
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    val fmtOpts = listOf("" to "全局", "mp4" to "MP4", "mkv" to "MKV", "ts" to "TS")
+                    DkSegmented(
+                        options = fmtOpts,
+                        selected = fmtOpts.firstOrNull { it.first == outputFormat } ?: fmtOpts.first(),
+                        onSelect = { outputFormat = it.first },
+                        label = { it.second },
+                    )
+
+                    Spacer(Modifier.height(DkSpacing.sm))
+                    DkText("同名文件策略", style = DkTextStyle.Caption, color = colors.onSurfaceVariant)
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    val dupOpts = listOf("" to "全局", "rename" to "重命名", "overwrite" to "覆盖", "skip" to "跳过")
+                    DkSegmented(
+                        options = dupOpts,
+                        selected = dupOpts.firstOrNull { it.first == duplicatePolicy } ?: dupOpts.first(),
+                        onSelect = { duplicatePolicy = it.first },
+                        label = { it.second },
+                    )
+
+                    Spacer(Modifier.height(DkSpacing.sm))
+                    DkText("HLS 坏切片容错", style = DkTextStyle.Caption, color = colors.onSurfaceVariant)
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    val segOpts = listOf("default" to "跟随全局", "enabled" to "允许跳过", "disabled" to "严格校验")
+                    DkSegmented(
+                        options = segOpts,
+                        selected = segOpts.firstOrNull { it.first == skipBadSegsMode } ?: segOpts.first(),
+                        onSelect = { skipBadSegsMode = it.first },
+                        label = { it.second },
+                    )
+
+                    Spacer(Modifier.height(DkSpacing.sm))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(DkSpacing.sm),
+                    ) {
+                        DkFormField(
+                            label = "最大重试 (1–20)",
+                            value = maxRetriesText,
+                            onValueChange = { maxRetriesText = it.filter { ch -> ch.isDigit() } },
+                            hint = "留空跟随全局",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DkFormField(
+                            label = "单独代理 URL",
+                            value = proxyUrl,
+                            onValueChange = { proxyUrl = it },
+                            hint = "http:// 或 socks5://",
+                            modifier = Modifier.weight(1.4f),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(DkSpacing.sm))
+                DkCard(
+                    containerColor = colors.surfaceContainer,
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    DkSwitchRow(
+                        title = "按类型自动建子目录",
+                        summary = "留空子目录时按 Videos/Images/Audio 分类",
+                        checked = useSmartCategory,
+                        onCheckedChange = { useSmartCategory = it },
+                    )
+                    DkDivider()
+                    DkSwitchRow(
+                        title = "跳过 TLS 证书校验",
+                        summary = "兼容自签证书或特殊代理环境",
+                        checked = insecureTls,
+                        onCheckedChange = { insecureTls = it },
+                    )
+                    DkDivider()
+                    DkSwitchRow(
+                        title = "添加后先暂停",
+                        summary = "仅创建任务，稍后手动开始下载",
+                        checked = startPaused,
+                        onCheckedChange = { startPaused = it },
+                    )
+                }
+
+                // Group 2: Headers & Cookies
+                Spacer(Modifier.height(DkSpacing.sm))
+                DkCard(containerColor = colors.surfaceContainer) {
+                    DkText("2. 请求头与身份认证", style = DkTextStyle.Subtitle)
+                    Spacer(Modifier.height(DkSpacing.sm))
+
+                    DkFormField(
+                        label = "Referer",
+                        value = headerReferer,
+                        onValueChange = { headerReferer = it },
+                        hint = "防盗链来源页 URL，如 https://example.com/",
+                    )
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    DkFormField(
+                        label = "User-Agent（留空用全局默认）",
+                        value = headerUa,
+                        onValueChange = { headerUa = it },
+                        hint = "Mozilla/5.0 ...",
+                    )
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    DkFormField(
+                        label = "Cookie 请求头",
+                        value = headerCookie,
+                        onValueChange = { headerCookie = it },
+                        hint = "k1=v1; k2=v2",
+                    )
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    DkFormField(
+                        label = "Authorization",
+                        value = headerAuth,
+                        onValueChange = { headerAuth = it },
+                        hint = "Bearer xxxxx",
+                    )
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    DkText("额外自定义 Header（每行一条 Name: Value）", style = DkTextStyle.Caption, color = colors.onSurfaceVariant)
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    DkTextArea(
+                        value = extraHeadersText,
+                        onValueChange = { extraHeadersText = it },
+                        placeholder = "Origin: https://example.com\nX-Token: abc123",
+                    )
+
+                    Spacer(Modifier.height(DkSpacing.sm))
+                    DkText("站点 Cookie 文件（yt-dlp）", style = DkTextStyle.Caption, color = colors.onSurfaceVariant)
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    val cookieOptions = buildList {
+                        add("" to "自动按域名匹配")
+                        add("none" to "本次禁用")
+                        siteCookies.forEach { c -> add(c.id to "${c.name} (${c.domain})") }
+                    }
+                    DkChipGroup(
+                        options = cookieOptions,
+                        selected = cookieOptions.firstOrNull { it.first == selectedCookieId } ?: cookieOptions.first(),
+                        onSelect = { selectedCookieId = it.first },
+                        label = { it.second },
+                    )
+                }
+
+                // Group 3: yt-dlp Advanced Parameters
+                Spacer(Modifier.height(DkSpacing.sm))
+                DkCard(containerColor = colors.surfaceContainer) {
+                    DkText("3. yt-dlp 进阶参数", style = DkTextStyle.Subtitle)
+                    Spacer(Modifier.height(DkSpacing.sm))
+
+                    DkFormField(
+                        label = "自定义格式表达式 (-f)",
+                        value = ytdlpFormat,
+                        onValueChange = { ytdlpFormat = it },
+                        hint = "如 bestvideo[height<=1080]+bestaudio/best",
+                    )
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(DkSpacing.xs)) {
+                        listOf(
+                            "最高画质" to "bestvideo+bestaudio/best",
+                            "1080P" to "bestvideo[height<=1080]+bestaudio/best[height<=1080]",
+                            "仅音频" to "bestaudio/best",
+                        ).forEach { (label, expr) ->
+                            DkFilterChip(
+                                text = label,
+                                selected = ytdlpFormat == expr,
+                                onClick = { ytdlpFormat = expr },
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(DkSpacing.sm))
+                    DkFormField(
+                        label = "附加 yt-dlp 命令行参数",
+                        value = ytdlpExtraArgs,
+                        onValueChange = { ytdlpExtraArgs = it },
+                        hint = "支持引号；禁止 --exec / -o / -P 等受限参数",
+                    )
+                    Spacer(Modifier.height(DkSpacing.xs))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(DkSpacing.xs)) {
+                        listOf(
+                            "+中文字幕" to "--write-subs --sub-langs \"zh-Hans,zh-Hant,zh,en\" --embed-subs",
+                            "+提取MP3" to "-x --audio-format mp3 --audio-quality 0",
+                            "+指纹伪装" to "--impersonate chrome",
+                        ).forEach { (label, snippet) ->
+                            DkFilterChip(
+                                text = label,
+                                selected = ytdlpExtraArgs.contains(snippet),
+                                onClick = {
+                                    if (!ytdlpExtraArgs.contains(snippet)) {
+                                        ytdlpExtraArgs = if (ytdlpExtraArgs.isBlank()) snippet else "${ytdlpExtraArgs.trim()} $snippet"
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (!sheetError.isNullOrBlank()) {
             Spacer(Modifier.height(DkSpacing.xs))
             DkText(sheetError.orEmpty(), style = DkTextStyle.Caption, color = colors.error)
@@ -508,15 +937,27 @@ private fun DownloadTaskCardRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(DkSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(DkSpacing.xs),
                     modifier = Modifier.padding(top = DkSpacing.xs),
                 ) {
                     DkStatusTag(text = task.engine.uppercase(), color = colors.onSurfaceVariant)
                     DkStatusTag(text = statusLabel, color = statusColor)
                     if (task.cleanedSegments > 0) {
                         DkStatusTag(text = "清洗${task.cleanedSegments}", color = colors.primary)
+                    }
+                    if (task.speedLimit > 0L) {
+                        DkStatusTag(text = "限速${Formatters.speed(task.speedLimit.toDouble())}", color = colors.onSurfaceVariant)
+                    }
+                    if (task.proxyUrl.isNotEmpty()) {
+                        DkStatusTag(text = "代理", color = colors.primary)
+                    }
+                    if (task.customHeadersCount > 0) {
+                        DkStatusTag(text = "${task.customHeadersCount}请求头", color = colors.onSurfaceVariant)
+                    }
+                    if (task.ytdlpExtraArgs.isNotEmpty()) {
+                        DkStatusTag(text = "yt-dlp参数", color = colors.primary)
                     }
                 }
             }

@@ -276,6 +276,13 @@ data class DownloadProbeResult(
     val variants: List<StreamVariantItem> = emptyList(),
 )
 
+data class SiteCookieItem(
+    val id: String,
+    val name: String,
+    val domain: String,
+    val lineCount: Int = 0,
+)
+
 data class DownloadTaskItem(
     val id: String,
     val url: String,
@@ -292,6 +299,10 @@ data class DownloadTaskItem(
     val totalSegments: Int = 0,
     val completedSegments: Int = 0,
     val cleanedSegments: Int = 0,
+    val speedLimit: Long = 0,
+    val proxyUrl: String = "",
+    val ytdlpExtraArgs: String = "",
+    val customHeadersCount: Int = 0,
     val errorMessage: String = "",
 ) {
     val isRunning: Boolean

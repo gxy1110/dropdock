@@ -157,6 +157,7 @@ fun DropDockApp(
     var openListJobs by remember { mutableStateOf<List<OpenListJobItem>>(emptyList()) }
     var tgProfiles by remember { mutableStateOf<List<TGProfileItem>>(emptyList()) }
     var tgJobs by remember { mutableStateOf<List<TGJobItem>>(emptyList()) }
+    var siteCookies by remember { mutableStateOf<List<SiteCookieItem>>(emptyList()) }
     var cloudTransferTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var tgPushTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var requestedTransfersSubTab by remember { mutableStateOf<Int?>(null) }
@@ -203,11 +204,13 @@ fun DropDockApp(
                 val jobs = container.api.listOpenListJobs(node.activeUrl, node.token)
                 val tProfs = runCatching { container.api.listTGProfiles(node.activeUrl, node.token) }.getOrDefault(emptyList())
                 val tJobs = runCatching { container.api.listTGJobs(node.activeUrl, node.token) }.getOrDefault(emptyList())
+                val cookies = runCatching { container.api.listCookies(node.activeUrl, node.token) }.getOrDefault(emptyList())
                 downloadTasks = dl
                 openListProfiles = profs
                 openListJobs = jobs
                 tgProfiles = tProfs
                 tgJobs = tJobs
+                siteCookies = cookies
             }.onFailure { err ->
                 if (err is ApiHttpException && err.statusCode == 401) {
                     needsLogin = true
@@ -575,6 +578,7 @@ fun DropDockApp(
                                 roots = roots,
                                 openListProfiles = openListProfiles,
                                 tgProfiles = tgProfiles,
+                                siteCookies = siteCookies,
                                 tasks = downloadTasks,
                                 loading = downloadsLoading,
                                 error = downloadsError,

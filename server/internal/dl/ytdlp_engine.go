@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"dropdock/server/internal/model"
+	"dropdock/server/internal/netutil"
 	"dropdock/server/internal/sniffer"
 	"dropdock/server/internal/storage"
 )
@@ -197,21 +198,48 @@ type ytdlpFormat struct {
 	TBR        float64 `json:"tbr"`
 }
 
-func (y *YTDLPEngine) Probe(ctx context.Context, targetURL string, headers map[string]string, proxyURL string) (*model.ProbeResult, error) {
+func (y *YTDLPEngine) resolveCookieFile(targetURL, cookieID string) string {
+	cid := strings.TrimSpace(cookieID)
+	if strings.EqualFold(cid, "none") {
+		return ""
+	}
+	if cid != "" {
+		if c, err := y.db.GetSiteCookie(cid); err == nil && c.FilePath != "" {
+			if _, err := os.Stat(c.FilePath); err == nil {
+				return c.FilePath
+			}
+		}
+		return ""
+	}
+	return y.findMatchingCookie(targetURL)
+}
+
+func (y *YTDLPEngine) Probe(ctx context.Context, targetURL string, opts sniffer.YTDLPProbeOptions) (*model.ProbeResult, error) {
 	bin := y.BinPath()
 	if bin == "" {
 		return nil, fmt.Errorf("yt-dlp not available")
 	}
 
-	args := []string{"--dump-single-json", "--no-playlist", "--no-warnings"}
-	if proxyURL != "" {
-		args = append(args, "--proxy", proxyURL)
+	extraArgs, err := netutil.ParseAndValidateYTDLPArgs(opts.YTDLPExtraArgs)
+	if err != nil {
+		return nil, err
 	}
-	if cookieFile := y.findMatchingCookie(targetURL); cookieFile != "" {
+
+	args := []string{"--dump-single-json", "--no-playlist", "--no-warnings"}
+	if opts.ProxyURL != "" {
+		args = append(args, "--proxy", opts.ProxyURL)
+	}
+	if opts.InsecureTLS {
+		args = append(args, "--no-check-certificates")
+	}
+	if cookieFile := y.resolveCookieFile(targetURL, opts.CookieID); cookieFile != "" {
 		args = append(args, "--cookies", cookieFile)
 	}
-	for k, v := range headers {
+	for k, v := range opts.Headers {
 		args = append(args, "--add-header", fmt.Sprintf("%s:%s", k, v))
+	}
+	if len(extraArgs) > 0 {
+		args = append(args, extraArgs...)
 	}
 	args = append(args, targetURL)
 
@@ -328,6 +356,11 @@ func (y *YTDLPEngine) Download(ctx context.Context, task *model.Task, settings m
 		fmtSelector = "bestvideo+bestaudio/best"
 	}
 
+	extraArgs, err := netutil.ParseAndValidateYTDLPArgs(task.YTDLPExtraArgs)
+	if err != nil {
+		return err
+	}
+
 	args := []string{
 		"--no-playlist",
 		"--newline",
@@ -336,7 +369,9 @@ func (y *YTDLPEngine) Download(ctx context.Context, task *model.Task, settings m
 		"-o", outTemplate,
 	}
 
-	if fmtSelector != "bestaudio/best" {
+	extractAudio := netutil.HasCLIFlag(extraArgs, "-x", "--extract-audio")
+	hasMergeFmt := netutil.HasCLIFlag(extraArgs, "--merge-output-format")
+	if fmtSelector != "bestaudio/best" && !extractAudio && !hasMergeFmt {
 		args = append(args, "--merge-output-format", outFmt)
 	}
 	if ffBin := y.ffmpeg.BinPath(); ffBin != "" {
@@ -352,7 +387,7 @@ func (y *YTDLPEngine) Download(ctx context.Context, task *model.Task, settings m
 	if task.InsecureTLS {
 		args = append(args, "--no-check-certificates")
 	}
-	if cookieFile := y.findMatchingCookie(task.URL); cookieFile != "" {
+	if cookieFile := y.resolveCookieFile(task.URL, task.CookieID); cookieFile != "" {
 		args = append(args, "--cookies", cookieFile)
 	}
 	speedLim := task.SpeedLimit
@@ -369,8 +404,18 @@ func (y *YTDLPEngine) Download(ctx context.Context, task *model.Task, settings m
 	if threads > 1 {
 		args = append(args, "-N", strconv.Itoa(minInt(threads, 16)))
 	}
+	retries := task.MaxRetries
+	if retries <= 0 {
+		retries = settings.MaxRetries
+	}
+	if retries > 0 && !netutil.HasCLIFlag(extraArgs, "-R", "--retries") {
+		args = append(args, "--retries", strconv.Itoa(retries), "--fragment-retries", strconv.Itoa(retries))
+	}
 	for k, v := range task.Headers {
 		args = append(args, "--add-header", fmt.Sprintf("%s:%s", k, v))
+	}
+	if len(extraArgs) > 0 {
+		args = append(args, extraArgs...)
 	}
 	args = append(args, task.URL)
 

@@ -82,6 +82,7 @@ func (s *Server) handleBatchCreateDownload(w http.ResponseWriter, r *http.Reques
 		}
 		t, err := s.downloads.CreateTask(model.CreateTaskRequest{
 			URL:              u,
+			Engine:           req.Engine,
 			RootID:           req.RootID,
 			SaveSubdir:       req.SaveSubdir,
 			UseSmartCategory: req.UseSmartCategory,
@@ -91,6 +92,13 @@ func (s *Server) handleBatchCreateDownload(w http.ResponseWriter, r *http.Reques
 			ProxyURL:         req.ProxyURL,
 			InsecureTLS:      req.InsecureTLS,
 			OutputFormat:     req.OutputFormat,
+			YTDLPFormat:      req.YTDLPFormat,
+			YTDLPExtraArgs:   req.YTDLPExtraArgs,
+			CookieID:         req.CookieID,
+			DuplicatePolicy:  req.DuplicatePolicy,
+			MaxRetries:       req.MaxRetries,
+			AllowSkipBadSegs: req.AllowSkipBadSegs,
+			AutoStart:        req.AutoStart,
 			AutoCloudMode:    req.AutoCloudMode,
 			CloudProfileID:   req.CloudProfileID,
 			CloudTargetDir:   req.CloudTargetDir,

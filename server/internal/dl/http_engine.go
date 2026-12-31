@@ -70,13 +70,38 @@ func (e *HTTPEngine) Download(ctx context.Context, task *model.Task, settings mo
 		threads = 32
 	}
 
+	maxRetries := settings.MaxRetries
+	if task.MaxRetries > 0 {
+		maxRetries = task.MaxRetries
+	}
+	if maxRetries < 1 {
+		maxRetries = 1
+	}
+
 	if task.SupportsRange && task.TotalSize >= minChunkThreshold && threads > 1 {
 		if err := e.downloadChunked(ctx, client, targetURL, partPath, task, settings, threads, taskLimiter, onProgress); err != nil {
 			return err
 		}
 	} else {
-		if err := e.downloadSingle(ctx, client, targetURL, partPath, task, settings, taskLimiter, onProgress); err != nil {
-			return err
+		var lastErr error
+		for attempt := 0; attempt <= maxRetries; attempt++ {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Duration(attempt) * 1500 * time.Millisecond):
+				}
+			}
+			lastErr = e.downloadSingle(ctx, client, targetURL, partPath, task, settings, taskLimiter, onProgress)
+			if lastErr == nil {
+				break
+			}
+		}
+		if lastErr != nil {
+			return lastErr
 		}
 	}
 
@@ -89,7 +114,7 @@ func (e *HTTPEngine) Download(ctx context.Context, task *model.Task, settings mo
 			magic := sniffer.DetectMagic(buf[:n])
 			if magic.Ext != "" && magic.Kind == "direct" && task.DetectionSource != "magic_bytes" {
 				resolved, _, ext, src, fixed := sniffer.ResolveFilename(targetURL, "", task.MimeType, magic)
-				if fixed && task.Filename == task.OriginalFilename {
+				if fixed && task.OriginalFilename != "" && task.Filename == task.OriginalFilename {
 					task.Filename = resolved
 					task.DetectedExt = ext
 					task.DetectionSource = src
@@ -222,6 +247,9 @@ func (e *HTTPEngine) downloadChunked(
 	var dbMu sync.Mutex
 
 	maxRetries := settings.MaxRetries
+	if task.MaxRetries > 0 {
+		maxRetries = task.MaxRetries
+	}
 	if maxRetries < 1 {
 		maxRetries = 1
 	}

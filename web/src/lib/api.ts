@@ -214,6 +214,12 @@ export interface DownloadTask {
   proxy_url?: string;
   insecure_tls?: boolean;
   output_format?: string;
+  ytdlp_format?: string;
+  ytdlp_extra_args?: string;
+  cookie_id?: string;
+  duplicate_policy?: '' | 'rename' | 'overwrite' | 'skip';
+  max_retries?: number;
+  allow_skip_bad_segs?: boolean;
   total_segments?: number;
   completed_segments?: number;
   failed_segments?: number;
@@ -687,6 +693,8 @@ export const api = {
     proxy_url?: string;
     insecure_tls?: boolean;
     force_engine?: DownloadEngine;
+    cookie_id?: string;
+    ytdlp_extra_args?: string;
   }) => apiFetch<ProbeResult>('/api/downloads/probe', { method: 'POST', body: JSON.stringify(payload) }),
   parseCurl: (command: string) =>
     apiFetch<ParsedCurl>('/api/downloads/parse-curl', { method: 'POST', body: JSON.stringify({ command }) }),
@@ -708,7 +716,12 @@ export const api = {
     selected_variant?: string;
     selected_audio?: string;
     ytdlp_format?: string;
+    ytdlp_extra_args?: string;
+    cookie_id?: string;
+    duplicate_policy?: '' | 'rename' | 'overwrite' | 'skip';
+    max_retries?: number;
     allow_skip_bad_segs?: boolean;
+    auto_start?: boolean;
     auto_cloud_mode?: 'default' | 'enabled' | 'disabled';
     cloud_profile_id?: string;
     cloud_target_dir?: string;
@@ -717,11 +730,23 @@ export const api = {
   }) => apiFetch<DownloadTask>('/api/downloads', { method: 'POST', body: JSON.stringify(payload) }),
   batchCreateDownloads: (payload: {
     urls: string[];
+    engine?: DownloadEngine;
     root_id?: string;
     save_subdir?: string;
     use_smart_category?: boolean;
     threads?: number;
+    speed_limit?: number;
+    headers?: Record<string, string>;
+    proxy_url?: string;
+    insecure_tls?: boolean;
     output_format?: string;
+    ytdlp_format?: string;
+    ytdlp_extra_args?: string;
+    cookie_id?: string;
+    duplicate_policy?: '' | 'rename' | 'overwrite' | 'skip';
+    max_retries?: number;
+    allow_skip_bad_segs?: boolean;
+    auto_start?: boolean;
     auto_cloud_mode?: 'default' | 'enabled' | 'disabled';
     cloud_profile_id?: string;
     cloud_target_dir?: string;
